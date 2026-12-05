@@ -11,8 +11,8 @@ class WorkflowTests(unittest.TestCase):
         source=self.root/'source'; source.mkdir(); clip=source/'clip.mp4'
         server.command([server.FFMPEG,'-v','error','-f','lavfi','-i','color=c=navy:s=160x240:r=30:d=1','-c:v','libx264','-y',str(clip)])
         self.original=hashlib.sha256(clip.read_bytes()).hexdigest()
-        self.p=server.create('ترندي',str(source)); self.p['analysis_at']=1
-        pm.pin(self.p,{'about':'متجر ترندي','style':'هادئ ودافئ'})
+        self.p=server.create('استوديو تجريبي',str(source)); self.p['analysis_at']=1
+        pm.pin(self.p,{'about':'متجر تجريبي','style':'هادئ ودافئ'})
         pm.set_notes(self.p,'لا تستخدم أسعار غير مؤكدة'); server.save(self.p)
         self.http=ThreadingHTTPServer(('127.0.0.1',0),server.H)
         self.thread=threading.Thread(target=self.http.serve_forever,daemon=True);self.thread.start()
@@ -45,8 +45,8 @@ class WorkflowTests(unittest.TestCase):
         server.JOBS.pop(self.p['id']);self.client.call('/api/agent-plan',plan)
         with self.assertRaisesRegex(ValueError,'تغيّرت'):self.client.call('/api/agent-plan',plan)
     def test_uninitialized_duplicate_and_source_change(self):
-        plan=self.plan();duplicate=server.create('ترندي ',str(Path(self.p['source'])))
-        with self.assertRaisesRegex(ValueError,'مكرر'):self.client.resolve(' ترندي ')
+        plan=self.plan();duplicate=server.create('استوديو تجريبي ',str(Path(self.p['source'])))
+        with self.assertRaisesRegex(ValueError,'مكرر'):self.client.resolve(' استوديو تجريبي ')
         self.assertEqual(self.client.resolve(self.p['id'])['id'],self.p['id'])
         context=self.client.context(duplicate['id'],[]);self.assertFalse(context['initialized'])
         p=server.project(self.p['id']);p['analysis_at']=None;server.save(p)

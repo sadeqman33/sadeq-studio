@@ -1,12 +1,28 @@
 ---
 name: davinci-video
-description: "Handle an explicit DaVinci/Resolve editing request for a Sadeq Studio project, verifying available editor tools and identifying the missing bridge before any timeline claims."
+description: "Handle an explicit DaVinci/Resolve editing request for a Sadeq Studio project via verified OpenTimelineIO (.otio) file handoff, without claiming an unsupported live DaVinci scripting bridge."
 ---
 
-# DaVinci handoff
+# DaVinci Resolve handoff (OpenTimelineIO `.otio`)
 
-Read [the execution contract](../sadeq-studio/references/execution.md) first to resolve the existing runtime/project and preserve independent works. Read the relevant source context before proposing edits. Only apply when the user explicitly requests Resolve/DaVinci. Inspect available current editor tools and local installation without inventing an MCP endpoint or assuming a version/license supports scripting. Read the installed official scripting documentation or current primary docs when compatibility matters.
+Read [the execution contract](../sadeq-studio/references/execution.md) first to resolve the existing runtime/project and preserve independent works. Read the relevant source context before proposing edits. Only apply when the user explicitly requests DaVinci Resolve handoff.
 
-Sadeq Studio does not currently ship a DaVinci scripting bridge or native Resolve timeline exporter. Its editable timeline is the local Studio work, not a Resolve project. If verified editor tools exist in this session, use their supported schema with the exact authorized project/timeline, source clips/timecodes, and typography; preserve originals and unrelated timelines. An existing tool connection does not authorize overwriting a different editor project.
+## What IS supported (honest file handoff)
 
-If no tools/bridge exist, state the concrete gap and keep the source-range plan and project knowledge usable for a later handoff. Don't silently render an MP4 and call it an editable Resolve timeline. Don't buy a license, install a different edition or claim version-specific restrictions from old unverified skill text. The standard Studio editor remains available for the supported workflow when that fits the user's request.
+Sadeq Studio ships a pure-Python **OpenTimelineIO (`.otio`, `OTIO_SCHEMA: "Timeline.1"`) exporter** (`otio_export.py` and MCP tool `export_otio`):
+
+- Exports the exact work to a validated `.otio` file written **strictly inside `<SADEQ_DATA_DIR>/<project_id>/exports/`** (never next to source media; originals remain 100% read-only).
+- Includes:
+  - **V1 — A-Roll:** Exact `RationalTime` source ranges, `LinearTimeWarp.1` speed effects, `Transition.1` bridges, and clip metadata (`camera`, `color`, `transitionOut`, `sourceMacroId`).
+  - **V2 — B-Roll & PiP:** Positioned `v2_clips` with `cutaway`/`pip` and `pipRect` metadata.
+  - **A1 — Source Speech:** Frame-locked to V1 with J/L-cut `audioLeadMs`/`audioLagMs` offsets applied cleanly.
+  - **A2 — Voiceover**, **A3 — Music Bed**, and **A4 — SFX** (clips + exact-frame SFX markers).
+  - **Timeline Markers:** `caption_track` phrases (with Arabic/BiDi text and emphasis words), `edit_spec` beat macros, and independent visual `layers` so the Resolve editor has exact timecodes and notes.
+- Instruct the user to import the exported `.otio` file manually in DaVinci Resolve (**File → Import → Timeline…**).
+
+## What is NOT connected (strict honesty)
+
+- Sadeq Studio does **not** ship a live DaVinci Resolve scripting bridge, Fusion template injector, or live Resolve RPC/MCP connection.
+- Never claim that an edit was pushed directly into a running DaVinci Resolve project or timeline unless separate verified Resolve tools actually exist and were authorized in the session.
+- Never silently render an MP4 and call it an editable Resolve timeline; export the `.otio` file (and optionally an MP4 reference only if requested).
+- Do not modify unrelated Resolve projects, buy licenses, or install third-party Resolve editions. The local Sadeq Studio editor (`editor_url`) remains available for immediate in-Studio manual finishing.

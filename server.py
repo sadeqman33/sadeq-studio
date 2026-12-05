@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Local multi-project studio. Originals are read-only; all writes stay in data/."""
-import argparse, copy, hashlib, json, math, mimetypes, os, re, shutil, subprocess, threading, time, uuid, zipfile
+import argparse, copy, hashlib, json, math, mimetypes, os, re, shutil, subprocess, threading, time, unicodedata, uuid, zipfile
 import iraqi_review as iq
 import video_library as vl
 import project_memory as pm
@@ -20,16 +20,53 @@ import media_previews as mpv
 import captions as cp
 import creation
 import video_works as works
+import hybrid_renderer as hr
+import vision_cutout as vc
+import timeline_v2 as tv2
+import style_packs as sp
+import style_compiler as sc
+import style_extractor as sx
+import review_notes as rn
+import export_qa as eqa
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from urllib.parse import urlparse, unquote, parse_qs
+from urllib.parse import urlparse, unquote, parse_qs, quote
 ROOT=Path(__file__).resolve().parent
-DATA=Path(os.environ.get('SADEQ_DATA_DIR',str(ROOT/'data'))).expanduser(); DATA.mkdir(parents=True,exist_ok=True)
-LOCK=threading.RLock(); JOBS={}
+
+def resolve_data_dir(env=None,config_path=None,root=None):
+    cur_env=os.environ if env is None else env
+    base_root=ROOT if root is None else Path(root)
+    if cur_env.get('SADEQ_DATA_DIR'):
+        return Path(cur_env['SADEQ_DATA_DIR']).expanduser()
+    cfg_path=Path(config_path) if config_path is not None else (Path.home()/'.config/sadeq-studio/runtime.json')
+    if cfg_path.is_file():
+        try:
+            raw=json.loads(cfg_path.read_text(encoding='utf-8'))
+            if isinstance(raw,dict) and isinstance(raw.get('data_dir'),str) and raw['data_dir'].strip():
+                return Path(raw['data_dir'].strip()).expanduser()
+        except (OSError,ValueError,TypeError):
+            pass
+    return base_root/'data'
+
+DATA=resolve_data_dir(); DATA.mkdir(parents=True,exist_ok=True)
+LOCK=threading.RLock(); JOBS={}; STATUS_CACHE={}
 SPEECH_LOCK=threading.Lock()
+MAX_VERSION_SNAPSHOTS=50
+SNAPSHOT_MUTATIONS={'/api/work-new','/api/save','/api/memory-save','/api/references','/api/result','/api/link'}
+V2_WORK_FIELDS=('style_pack','caption_track','v2_clips','audio_tracks','film_finish','edit_spec')
+_ORIG_VL_TRANSCRIBE=vl.transcribe
 FONT=typo.FONTS['Hacen Beirut']
 CODEX=shutil.which('codex'); FFMPEG=shutil.which('ffmpeg'); FFPROBE=shutil.which('ffprobe')
 VIDEO={'.mov','.mp4','.m4v','.webm','.mkv','.avi','.mpeg','.mpg'}; DOC={'.txt','.md','.json','.pdf','.docx'}
+
+class ApiError(ValueError):
+    def __init__(self,message,status=400,payload=None):
+        super().__init__(message); self.status=status; self.payload=payload or {'ok':False,'error':message}
+
+def hybrid_ready():
+    node=hf.node()
+    node_ok=bool(node and (Path(node).is_file() or shutil.which(node)))
+    return bool(FFMPEG and FFPROBE and node_ok and (ROOT/'sprite_baker.cjs').is_file())
 def read(p,default=None):
     return json.loads(p.read_text()) if p.exists() else copy.deepcopy(default)
 def write(p,obj):
@@ -55,6 +92,57 @@ def backup_memory(pid):
     for name in md.FILES:
         if (folder/name).exists():
             backup.mkdir(parents=True,exist_ok=True); shutil.copy2(folder/name,backup/name)
+def _is_transcript_stub(t):
+    return isinstance(t,dict) and bool(t.get('sidecar')) and 'segments' not in t
+
+def _should_offload_transcript(t):
+    return isinstance(t,dict) and not _is_transcript_stub(t) and any(k in t for k in ('segments','uncertain','speech_intervals','prosody'))
+
+def _transcript_stub(t,rel_sidecar):
+    stub={'status':t.get('status'),'engine':t.get('engine'),'reviewed':bool(t.get('reviewed',False)),
+          'language':t.get('language'),'duration':t.get('duration'),
+          'segment_count':len(t.get('segments') or []),'has_prosody':bool(t.get('prosody')),
+          'sidecar':rel_sidecar}
+    if isinstance(t.get('prosody'),dict) and t['prosody'].get('prosody_summary'):
+        stub['prosody_summary']=copy.deepcopy(t['prosody']['prosody_summary'])
+    return stub
+
+def hydrate_transcript(pid,aid,record):
+    """Lazily re-hydrate an offloaded sidecar transcript; legacy inline records pass through unchanged."""
+    if not isinstance(record,dict): return record
+    t=record.get('transcript')
+    if not _is_transcript_stub(t): return record
+    rel=t.get('sidecar')
+    cand=(DATA/pid/rel) if isinstance(rel,str) else (DATA/pid/'videos'/aid/'transcript_cache.json')
+    if not cand.is_file(): cand=DATA/pid/'videos'/aid/'transcript_cache.json'
+    if cand.is_file():
+        try:
+            full=read(cand)
+            if isinstance(full,dict):
+                out=copy.deepcopy(record); out['transcript']=full; return out
+        except (OSError,ValueError): pass
+    return record
+
+def load_video_record(p,aid):
+    rec=p.get('video_analyses',{}).get(aid)
+    return hydrate_transcript(p['id'],aid,rec) if rec else None
+
+def current_video_record(p,a):
+    rec=vl.current_record(p,a)
+    return hydrate_transcript(p['id'],a['id'],rec) if rec else None
+
+def _offload_transcripts_for_disk(p):
+    """Return a disk-ready copy of project dict with per-asset transcripts offloaded to sidecar files."""
+    disk_p=copy.deepcopy(p); pid=p['id']
+    for aid,rec in (disk_p.get('video_analyses') or {}).items():
+        if not isinstance(rec,dict): continue
+        t=rec.get('transcript')
+        if _should_offload_transcript(t):
+            rel=f'videos/{aid}/transcript_cache.json'
+            write(DATA/pid/rel,t)
+            rec['transcript']=_transcript_stub(t,rel)
+    return disk_p
+
 def save(p):
     (DATA/p['id']).mkdir(parents=True,exist_ok=True)
     p['project_memory']=pm.memory(p)
@@ -64,15 +152,73 @@ def save(p):
         p.pop('memory_document_warnings',None)
         md.publish(p,DATA/p['id'])
     works.checkpoint(p,DATA/p['id'])
-    write(DATA/p['id']/'project.json',p)
+    project_path=DATA/p['id']/'project.json'
+    disk_p=_offload_transcripts_for_disk(p)
+    write(project_path,disk_p)
+    st=project_path.stat()
+    STATUS_CACHE[(str(DATA),p['id'])]={'mtime_ns':st.st_mtime_ns,'size':st.st_size,
+        'memory_revision':(p.get('project_memory') or {}).get('revision',0),
+        'active_work_id':p.get('active_work_id'),
+        'updated_at':p.get('updated') or st.st_mtime,
+        'work_count':len(p.get('video_works') or []),
+        'export_count':len(p.get('exports') or [])}
     write(DATA/p['id']/'memory.json',{'project':p['name'],**p['project_memory'],'effective':pm.effective(p)})
+def project_status(pid):
+    """Return lightweight project/job status without loading transcripts or stat'ing media assets."""
+    if not re.fullmatch(r'[a-f0-9]{12}',pid): raise ValueError('مشروع غير معروف')
+    path=DATA/pid/'project.json'
+    if not path.is_file(): raise ValueError('مشروع غير معروف')
+    st=path.stat(); key=(str(DATA),pid)
+    cached=STATUS_CACHE.get(key)
+    if not cached or cached['mtime_ns']!=st.st_mtime_ns or cached['size']!=st.st_size:
+        raw=json.loads(path.read_text())
+        cached={'mtime_ns':st.st_mtime_ns,'size':st.st_size,
+                'memory_revision':(raw.get('project_memory') or {}).get('revision',0),
+                'active_work_id':raw.get('active_work_id'),
+                'updated_at':raw.get('updated') or st.st_mtime,
+                'work_count':len(raw.get('video_works') or []),
+                'export_count':len(raw.get('exports') or [])}
+        STATUS_CACHE[key]=cached
+    job=dict(JOBS.get(pid,{}))
+    wid=cached['active_work_id']
+    return {'project_id':pid,'revision':cached['memory_revision'],'memory_revision':cached['memory_revision'],
+            'active_work_id':wid,'review_url':(f'/review/{pid}/{wid}' if wid else None),
+            'updated_at':cached['updated_at'],
+            'work_count':cached['work_count'],'export_count':cached['export_count'],
+            'job':job,'running':bool(job.get('running'))}
 def edit_fingerprint(p):
-    return hashlib.sha256((iq.fingerprint(p)+'|'+str(p.get('active_work_id',''))).encode()).hexdigest()
+    base=iq.fingerprint(p)+'|'+str(p.get('active_work_id',''))
+    v2={k:p.get(k) for k in V2_WORK_FIELDS if p.get(k)}
+    if v2: base+='|'+json.dumps(v2,ensure_ascii=False,sort_keys=True,allow_nan=False)
+    return hashlib.sha256(base.encode()).hexdigest()
+
+def _open_review_notes_count(pid,wid):
+    if not pid or not wid: return 0
+    try:
+        path=rn.review_path(DATA,pid,wid)
+    except ValueError:
+        return 0
+    if not path.is_file():
+        return 0
+    rev=rn.load_review(DATA,pid,wid)
+    return sum(1 for n in (rev.get('notes') or []) if isinstance(n,dict) and n.get('status','open')!='resolved')
 
 def public_project(p):
-    p=copy.deepcopy(p); fp=iq.fingerprint(p)
+    p=copy.deepcopy(p); fp=iq.fingerprint(p); pid=p['id']
     p['edit_fingerprint']=edit_fingerprint(p)
-    p['work_list']=works.rows(p)
+    work_rows=works.rows(p)
+    for row in work_rows:
+        wid=row.get('id')
+        if wid:
+            row['review_url']=f'/review/{pid}/{wid}'
+            row['open_review_notes']=_open_review_notes_count(pid,wid)
+    p['work_list']=work_rows
+    active_wid=p.get('active_work_id')
+    p['review_url']=f'/review/{pid}/{active_wid}' if active_wid else None
+    p['open_review_notes']=_open_review_notes_count(pid,active_wid) if active_wid else 0
+    for exp in p.get('exports',[]):
+        if isinstance(exp,dict) and exp.get('work_id'):
+            exp.setdefault('review_url',f'/review/{pid}/{exp["work_id"]}')
     p['voiceover']=vo.settings(p)
     p['export_settings']=rs.settings(p)
     p['typography']=typo.settings(p.get('typography'))
@@ -87,14 +233,19 @@ def public_project(p):
     # Library polling carries summaries; full timecoded text is fetched on demand.
     for r in p.get('video_analyses',{}).values():
         if 'transcript' in r:
-            t=r['transcript']; t['segment_count']=len(t.get('segments',[])); t.pop('segments',None); t.pop('uncertain',None); t.pop('speech_intervals',None)
+            t=r['transcript']
+            if 'segments' in t or 'segment_count' not in t:
+                t['segment_count']=len(t.get('segments',[]))
+            t.pop('segments',None); t.pop('uncertain',None); t.pop('speech_intervals',None)
     return p
 def probe(p):
     r=subprocess.run([FFPROBE,'-v','error','-show_format','-show_streams','-of','json',str(p)],capture_output=True,text=True,timeout=25)
     if r.returncode: raise ValueError('ما قدرت أقرأ المقطع: '+p.name)
     d=json.loads(r.stdout); v=next((s for s in d['streams'] if s['codec_type']=='video'),None)
     if not v: raise ValueError('هذا الملف ما بيه فيديو')
-    return {'duration':float(d['format'].get('duration',0)), 'width':v['width'],'height':v['height'],'audio':any(s['codec_type']=='audio' for s in d['streams']), 'fps':float(__import__('fractions').Fraction(v.get('avg_frame_rate','0/1'))), 'hdr':v.get('color_transfer') in ['arib-std-b67','smpte2084']}
+    rot=rr.stream_rotation(v); coded_w,coded_h=int(v['width']),int(v['height'])
+    w,h=(coded_h,coded_w) if abs(rot)%180==90 else (coded_w,coded_h)
+    return {'duration':float(d['format'].get('duration',0)), 'width':w,'height':h,'coded_width':coded_w,'coded_height':coded_h,'rotation':rot,'audio':any(s['codec_type']=='audio' for s in d['streams']), 'fps':float(__import__('fractions').Fraction(v.get('avg_frame_rate','0/1'))), 'hdr':v.get('color_transfer') in ['arib-std-b67','smpte2084']}
 def scan(source):
     if source.is_file(): return [{'id':hashlib.sha256(str(source).encode()).hexdigest()[:16],'path':str(source),'name':source.name,'reference':False}] if source.suffix.lower() in VIDEO else []
     out=[]
@@ -126,7 +277,180 @@ def create(name,source):
     p={'id':pid,'name':name or s.stem,'source':str(s),'profile':copy.deepcopy(DEFAULT),'assets':scan(s),'timeline':[],'exports':[],'analysis_at':None,'updated':time.time(),'ratio':'9:16','market':iq.market(),'reviews':[],'results':[],'video_analyses':{}}
     save(p); return p
 def history(p):
-    write(DATA/p['id']/'versions'/f'{time.time_ns()}.json',p)
+    folder=DATA/p['id']/'versions'
+    write(folder/f'{time.time_ns()}.json',p)
+    files=sorted(folder.glob('*.json'))
+    for stale in files[:-MAX_VERSION_SNAPSHOTS]:
+        stale.unlink(missing_ok=True)
+def _style_memory(p):
+    ctx=pm.context(p)
+    ctx['profile']=copy.deepcopy(p.get('profile',{}))
+    ctx['overrides']=copy.deepcopy(pm.memory(p).get('overrides',{}))
+    ctx['typography']=copy.deepcopy(p.get('typography',{}))
+    return ctx
+
+def _is_v2_layer(layer):
+    if not isinstance(layer,dict): return False
+    if layer.get('type') in tv2.STRUCTURED_LAYER_TYPES: return True
+    legacy_keys={'id','type','name','text','asset','start','end','x','y','width','fontSize','font','color','opacity','rotation','motion','enabled','enterDuration','exitDuration','exitMotion','locked','track','bankMotion','karaoke','highlightColor'}
+    if set(layer)-legacy_keys: return True
+    if layer.get('type')=='text' and layer.get('font') and layer['font'] not in typo.FONTS: return True
+    return False
+
+def _validate_layers_for_renderer(p,items,renderer):
+    if not isinstance(items,list): raise ValueError('طبقات غير صالحة')
+    has_v2=any(_is_v2_layer(l) for l in items)
+    if renderer=='basic' and items:
+        raise ValueError('طبقات النص والصور تحتاج Hybrid أو Remotion أو Hyperframes')
+    if renderer=='hybrid' or has_v2:
+        if has_v2 and renderer not in ('hybrid',):
+            raise ValueError('الطبقات المتقدمة v2 تحتاج محرك Hybrid')
+        norm,_=tv2.validate_layers_v2(items,project=p)
+        return norm
+    return ly.validate(p,items)
+
+def _collect_work_font_css(p):
+    families=[]
+    t_font=(p.get('typography') or {}).get('font')
+    if t_font: families.append(t_font)
+    pack_id=p.get('style_pack')
+    if isinstance(pack_id,str) and sp.has_style_pack(pack_id,data_dir=DATA):
+        try: families.extend(sp.get_style_pack(pack_id,project_memory=_style_memory(p),data_dir=DATA).get('font_families',[]))
+        except Exception: pass
+    cap=p.get('caption_track')
+    if isinstance(cap,dict):
+        for k in ('font','emphasisFont'):
+            if cap.get(k): families.append(cap[k])
+    for l in (p.get('layers') or []):
+        if isinstance(l,dict):
+            for k in ('font','emphasisFont','latinFont'):
+                if l.get(k): families.append(l[k])
+    families.extend(['Alexandria','Hacen Beirut'])
+    seen=[]
+    for fam in families:
+        if isinstance(fam,str) and fam.strip() and fam not in seen: seen.append(fam)
+    return typo.css_font_faces(seen)
+
+def _build_hybrid_work_spec(p):
+    spec={
+        'assets':copy.deepcopy(p.get('assets',[])),
+        'overlay_assets':copy.deepcopy(p.get('overlay_assets',[])),
+        'timeline':copy.deepcopy(p.get('timeline',[])),
+        'v2_clips':copy.deepcopy(p.get('v2_clips') or []),
+        'caption_track':copy.deepcopy(p.get('caption_track')),
+        'layers':copy.deepcopy(p.get('layers',[])),
+        'audio_tracks':copy.deepcopy(p.get('audio_tracks') or {}),
+        'film_finish':copy.deepcopy(p.get('film_finish') or {}),
+        'typography':copy.deepcopy(p.get('typography') or {}),
+        'profile':copy.deepcopy(p.get('profile') or {}),
+        'ratio':p.get('ratio','9:16'),
+        'style_pack':copy.deepcopy(p.get('style_pack')),
+    }
+    for c in spec['timeline']:
+        tr=c.get('transitionOut')
+        if isinstance(tr,dict) and 'preset' not in tr and tr.get('type'):
+            tr['preset']=tr['type']
+    vo_assets={a['id']:a for a in (p.get('voiceover_assets') or []) if isinstance(a,dict) and a.get('id')}
+    has_v2_vo=False
+    audio=spec['audio_tracks']
+    if isinstance(audio,dict):
+        v_raw=audio.get('voiceover')
+        if isinstance(v_raw,dict):
+            if v_raw.get('enabled') is False:
+                audio['voiceover']=None
+            else:
+                if not v_raw.get('path') and v_raw.get('asset') in vo_assets:
+                    v_raw['path']=vo_assets[v_raw['asset']]['path']
+                if v_raw.get('path') and Path(v_raw['path']).is_file():
+                    has_v2_vo=True
+                else:
+                    audio['voiceover']=None
+        elif isinstance(v_raw,(str,Path)) and Path(v_raw).is_file():
+            has_v2_vo=True
+        m_raw=audio.get('music')
+        if isinstance(m_raw,dict) and m_raw.get('enabled') is False:
+            audio['music']=None
+    else:
+        spec['audio_tracks']={}
+    return spec,has_v2_vo
+
+def _has_behind_subject_layers(work_spec):
+    for l in (work_spec.get('layers') or []):
+        if isinstance(l,dict) and l.get('enabled',True):
+            if l.get('zPlane')=='behind_subject' or l.get('type') in ('depthTitle','glassArch'):
+                return True
+    return False
+
+def _needs_head_box(work_spec):
+    for l in (work_spec.get('layers') or []):
+        if not isinstance(l,dict) or l.get('enabled',True) is False:
+            continue
+        if (
+            l.get('type')=='depthTitle'
+            and l.get('zPlane')=='behind_subject'
+            and not l.get('headBox')
+            and l.get('headGap') is not False
+        ):
+            return True
+    return False
+
+def _vision_matte_adapter(info,want_head_box=False):
+    if not vc.is_available(): return None
+    res=vc.generate_alpha_matte(
+        src_path=info['src_path'],
+        start=info.get('start'),
+        end=info.get('end'),
+        data_dir=info.get('data_dir') or DATA,
+        width=info.get('width'),
+        height=info.get('height'),
+        fps=info.get('fps',30),
+    )
+    if not isinstance(res,dict): return res
+    out=dict(res)
+    if want_head_box and not isinstance(out.get('head_box'),dict) and hasattr(vc,'detect_head_box'):
+        try:
+            hb=vc.detect_head_box(
+                src_path=info['src_path'],
+                start=info.get('start'),
+                end=info.get('end'),
+                data_dir=info.get('data_dir') or DATA,
+            )
+            if isinstance(hb,dict): out['head_box']=hb
+        except Exception:
+            pass
+    return out
+
+def _compact_qa_summary(qa_report):
+    if not isinstance(qa_report,dict): return None
+    return {
+        'status':qa_report.get('status'),
+        'passed':bool(qa_report.get('passed')),
+        'warnings_count':len(qa_report.get('warnings') or []),
+        'failures_count':len(qa_report.get('failures') or []),
+        'summary_ar':str(qa_report.get('summary_ar') or ''),
+    }
+
+def _first_clip_color_sample(p,work_obj):
+    tl=(work_obj or {}).get('timeline') or []
+    assets={a['id']:a for a in (p.get('assets') or []) if isinstance(a,dict) and a.get('id')}
+    for c in tl:
+        if not isinstance(c,dict): continue
+        a=assets.get(c.get('asset'))
+        if not a or not a.get('path'): continue
+        src_p=Path(a['path'])
+        if not src_p.is_file(): continue
+        try:
+            st=float(c.get('start',0.0)); en=float(c.get('end',st))
+            spd=float(c.get('speed') or 1.0)
+            if not math.isfinite(spd) or spd<=0: spd=1.0
+            clip_out=max(0.0,(en-st)/spd)
+            exp_t=round(min(0.5,clip_out*0.4),3) if clip_out>0.05 else 0.0
+            src_t=round(st+exp_t*spd,3)
+            return str(src_p),src_t,exp_t
+        except (TypeError,ValueError):
+            continue
+    return None,0.5,0.5
+
 def accept_agent_plan(d):
     """Accept the calling chat's plan without launching another creative agent."""
     if not isinstance(d,dict): raise ValueError('خطة الإيجنت غير صالحة')
@@ -144,23 +468,79 @@ def accept_agent_plan(d):
         clips=d.get('clips')
         if not isinstance(clips,list) or not clips or any(not isinstance(c,dict) or c.get('asset') not in ids for c in clips): raise ValueError('الخطة لازم تستخدم اللقطات المختارة فقط')
         renderer=d.get('renderer','hyperframes'); ratio=d.get('ratio',p.get('ratio','9:16'))
-        if renderer not in ['basic','hyperframes','remotion'] or ratio not in ['9:16','16:9']: raise ValueError('محرك الفيديو أو النسبة غير صالحة')
+        if not rs.is_valid_renderer(renderer) or ratio not in ['9:16','16:9']: raise ValueError('محرك الفيديو أو النسبة غير صالحة')
         if renderer=='basic' and any('textStart' in c or 'textEnd' in c for c in clips): raise ValueError('توقيت النص يحتاج محرك 1080')
+        if renderer=='hybrid' and not hybrid_ready(): raise ValueError('محرك الفيديو السريع الهجين غير جاهز على هالجهاز')
         if renderer=='hyperframes' and not hf.ready(): raise ValueError('محرك الفيديو يحتاج إعداد Hyperframes')
         if renderer=='remotion' and not rm.ready(): raise ValueError('محرك الفيديو يحتاج إعداد Remotion')
         allowed={'asset','start','end','text','motion','textY','textStart','textEnd','mute'}
+        if renderer=='hybrid':
+            allowed=allowed|{'id','role','speed','camera','transitionOut','transitionIn','color','audioGain','audioLeadMs','audioLagMs','fit'}
         if any(set(c)-allowed for c in clips): raise ValueError('الخطة تحتوي إعدادات غير مدعومة')
-        tl=validate_timeline(p,[{**copy.deepcopy(c),'id':uuid.uuid4().hex[:8]} for c in clips])
+        tl=validate_timeline(p,[{**copy.deepcopy(c),'id':c.get('id') or uuid.uuid4().hex[:8]} for c in clips])
         if d.get('work_id'):
             if d['work_id']!=p.get('active_work_id'):raise ValueError('افتح الفيديو المطلوب واقرأ سياقه قبل تعديله')
             works.find(p,d['work_id'])
-        overlay=ly.validate(p,d.get('layers',p.get('layers',[]) if d.get('work_id') else []))
-        if overlay and renderer=='basic':raise ValueError('الطبقات تحتاج Remotion أو Hyperframes')
+        overlay=_validate_layers_for_renderer(p,d.get('layers',p.get('layers',[]) if d.get('work_id') else []),renderer)
+        if overlay and renderer=='basic':raise ValueError('الطبقات تحتاج Hybrid أو Remotion أو Hyperframes')
         output=rs.settings({**p,'renderer':renderer},d.get('export_settings',p.get('export_settings',{})))
-        history(p); p.update(export_settings=output,layers=overlay,timeline=tl,renderer=renderer,ratio=ratio,draft_reason=str(d.get('reason',''))[:2000],draft_memory_revision=pm.memory(p)['revision'],draft_origin='calling_chat')
-        if not d.get('work_id'):works.begin(p,DATA/pid,d.get('title') or str(d.get('reason',''))[:100] or 'فيديو الإيجنت')
+        updates={'export_settings':output,'layers':overlay,'timeline':tl,'renderer':renderer,'ratio':ratio,
+                 'draft_reason':str(d.get('reason',''))[:2000],'draft_memory_revision':pm.memory(p)['revision'],
+                 'draft_origin':'calling_chat','updated':time.time()}
+        if 'typography' in d:
+            typography=typo.settings(d['typography'])
+            if typography!={'font':'Hacen Beirut','style':'classic'} and renderer not in rs.PRODUCTION_RENDERERS:
+                raise ValueError('اختيار الخط وستايل الأكاديمية يحتاج محرك 1080')
+            updates['typography']=typography
+        if 'motion_style' in d:
+            if d['motion_style'] not in ['plain','kinetic','paper','fade','pop','blur']: raise ValueError('حركة النص غير صالحة')
+            updates['motion_style']=d['motion_style']
+        if 'voiceover' in d:
+            updates['voiceover']=vo.settings(p,d['voiceover'])
+        if 'style_pack' in d:
+            sp_val=d['style_pack']
+            if sp_val is not None and not ((isinstance(sp_val,str) and 1<=len(sp_val.strip())<=80) or (isinstance(sp_val,dict) and sp_val)):
+                raise ValueError('حزمة الستايل غير صالحة')
+            updates['style_pack']=copy.deepcopy(sp_val)
+        if 'caption_track' in d:
+            ct=d['caption_track']
+            if ct is not None and (not isinstance(ct,dict) or ('phrases' in ct and (not isinstance(ct['phrases'],list) or any(not isinstance(x,dict) for x in ct['phrases'])))):
+                raise ValueError('مسار الكابشن غير صالح')
+            updates['caption_track']=copy.deepcopy(ct)
+        if 'audio_tracks' in d:
+            at=d['audio_tracks']
+            if at is not None and not (isinstance(at,dict) or (isinstance(at,list) and all(isinstance(x,dict) for x in at))):
+                raise ValueError('مسارات الصوت غير صالحة')
+            updates['audio_tracks']=copy.deepcopy(at)
+        if 'v2_clips' in d:
+            v2=d['v2_clips']
+            if v2 is not None and (not isinstance(v2,list) or len(v2)>100 or any(not isinstance(x,dict) or (x.get('asset') is not None and x.get('asset') not in ids) for x in v2)):
+                raise ValueError('مقاطع المسار الثاني غير صالحة')
+            updates['v2_clips']=copy.deepcopy(v2)
+        if 'film_finish' in d:
+            ff=d['film_finish']
+            if ff is not None and not isinstance(ff,dict):
+                raise ValueError('إعدادات اللمسة السينمائية غير صالحة')
+            updates['film_finish']=copy.deepcopy(ff)
+        if 'edit_spec' in d:
+            es=d['edit_spec']
+            if es is not None and not isinstance(es,dict):
+                raise ValueError('مواصفة التعديل غير صالحة')
+            updates['edit_spec']=copy.deepcopy(es)
+        history(p)
+        if not d.get('work_id'):
+            works.checkpoint(p,DATA/pid)
+            candidate=copy.deepcopy(p)
+            for opt_key in V2_WORK_FIELDS:
+                if opt_key not in d: candidate.pop(opt_key,None)
+            candidate.update(updates)
+            works.begin(p,DATA/pid,d.get('title') or str(d.get('reason',''))[:100] or 'فيديو الإيجنت',edit=works.state(candidate))
+            for opt_key in V2_WORK_FIELDS:
+                if opt_key not in d: p.pop(opt_key,None)
+        p.update(updates)
         save(p)
-        return {'project_id':pid,'work_id':p['active_work_id'],'clip_count':len(tl),'memory_revision':pm.memory(p)['revision'],'edit_fingerprint':edit_fingerprint(p),'editor_url':'http://127.0.0.1:8794/?project='+pid+'&work='+p['active_work_id']}
+        wid=p['active_work_id']
+        return {'project_id':pid,'work_id':wid,'clip_count':len(tl),'memory_revision':pm.memory(p)['revision'],'edit_fingerprint':edit_fingerprint(p),'editor_url':'http://127.0.0.1:8794/?project='+pid+'&work='+wid,'review_url':f'/review/{pid}/{wid}'}
 def validate_timeline(p,tl):
     if not isinstance(tl,list) or len(tl)>100: raise ValueError('التايم لاين غير صالح')
     assets={a['id']:a for a in p['assets']}
@@ -259,27 +639,74 @@ def store_video(pid,a,record):
         next(x for x in p['assets'] if x['id']==a['id']).update({k:v for k,v in a.items() if k not in ['analysis_status','speech_status']})
         save(p)
 
+def build_asr_initial_prompt(p):
+    """Derive a concise Whisper vocabulary/brand hint from saved project memory (<= 220 chars)."""
+    eff=pm.effective(p)
+    parts=[]
+    name=str(p.get('name','')).strip()
+    if name: parts.append(name)
+    for k in ('about','offers','voice'):
+        val=' '.join(str(eff.get(k,'')).split()).strip()
+        if val: parts.append(val[:80])
+    notes=' '.join(str(pm.memory(p).get('notes','')).split()).strip()
+    if notes: parts.append(notes[:80])
+    if not parts: return ''
+    joined=' · '.join(parts)
+    return joined[:220].strip()
+
+def build_asr_cmd(p,folder,asset):
+    python=Path(os.environ.get('SADEQ_ASR_PYTHON',str(ROOT/'.venv-asr/bin/python')))
+    cmd=[str(python),str(ROOT/'speech_worker.py'),asset['path'],str(folder),'--data-dir',str(DATA)]
+    prompt=build_asr_initial_prompt(p)
+    if prompt: cmd+=['--initial-prompt',prompt]
+    return cmd,python
+
+def transcribe_asset(p,folder,asset,meta,j):
+    if vl.transcribe is not _ORIG_VL_TRANSCRIBE:
+        return vl.transcribe(ROOT,folder,asset,meta,j)
+    if not meta.get('audio'):
+        return {'status':'no_audio','segments':[],'uncertain':[],'engine':None,'reviewed':False}
+    cmd,python=build_asr_cmd(p,folder,asset)
+    if not python.exists(): raise ValueError('محرك التفريغ المحلي يحتاج تهيئة: شغّل setup-transcription.command')
+    output=folder/'transcript.json'; progress=folder/'speech-progress.json'; log=folder/'speech.log'
+    for f in [output,progress]:
+        if f.exists(): f.unlink()
+    env={**os.environ,'HF_HUB_OFFLINE':'1','TOKENIZERS_PARALLELISM':'false','SADEQ_DATA_DIR':str(DATA)}
+    with log.open('w') as stream:
+        proc=subprocess.Popen(cmd,stdout=stream,stderr=stream,env=env)
+        started=time.time()
+        while proc.poll() is None:
+            if progress.exists():
+                try:
+                    info=json.loads(progress.read_text()); j['message']=j.get('prefix','')+' · '+info['message']
+                except (ValueError,OSError,KeyError): pass
+            if time.time()-started>max(1800,float(meta.get('duration',0))*4):
+                proc.kill(); proc.wait(); raise ValueError('تفريغ المقطع أخذ وقت طويل؛ تگدر تعيد المحاولة ويكمل من المحفوظ')
+            time.sleep(.3)
+    if proc.returncode or not output.exists(): raise ValueError('فشل التفريغ المحلي: '+log.read_text()[-800:])
+    return json.loads(output.read_text())
+
 def transcribe_only(pid,aid,j):
     p=project(pid);a=next((a for a in p['assets'] if a['id']==aid),None)
     if not a:raise ValueError('الفيديو مو مربوط بالمشروع')
-    fp=vl.fingerprint(a);record=vl.current_record(p,a)
+    fp=vl.fingerprint(a);record=current_video_record(p,a)
     if record and record.get('transcript',{}).get('status') in ['transcribed','no_audio','no_speech_detected']:
         j['completion_message']='التفريغ المحفوظ جاهز؛ تگدر تضيفه للـcaption';return
     folder=DATA/pid/'videos'/aid/fp[:16];folder.mkdir(parents=True,exist_ok=True);a.update(probe(Path(a['path'])))
-    with SPEECH_LOCK:t=vl.transcribe(ROOT,folder,a,a,j)
+    with SPEECH_LOCK:t=transcribe_asset(p,folder,a,a,j)
     if vl.fingerprint(a)!=fp:raise ValueError('المصدر تغيّر أثناء التفريغ؛ ما حفظنا نتيجة قديمة')
     record={'asset':aid,'name':a['name'],'fingerprint':fp,'status':'transcribed','at':time.time(),'transcript':t,'folder':str(folder)}
     store_video(pid,a,record);(folder/'transcript.txt').write_text(vl.transcript_text(record));(folder/'transcript.srt').write_text(vl.transcript_srt(record))
     j['completion_message']='التفريغ المحلي جاهز؛ راجع الكلمات والتوقيت قبل اعتمادها'
 
 def analyze_one(pid,a,j):
-    p=project(pid); fp=vl.fingerprint(a); record=vl.current_record(p,a)
+    p=project(pid); fp=vl.fingerprint(a); record=current_video_record(p,a)
     if record and record['status']=='complete': return record
     folder=DATA/pid/'videos'/a['id']/fp[:16]; folder.mkdir(parents=True,exist_ok=True)
     a.update(probe(Path(a['path'])))
     if not record or not record.get('transcript'):
         j['message']=j.get('prefix','')+' · أنتظر محرك تفريغ الكلام…'
-        with SPEECH_LOCK: t=vl.transcribe(ROOT,folder,a,a,j)
+        with SPEECH_LOCK: t=transcribe_asset(p,folder,a,a,j)
         record={'asset':a['id'],'name':a['name'],'fingerprint':fp,'status':'transcribed','at':time.time(),'transcript':t,'folder':str(folder)}
         if vl.fingerprint(a)!=fp: raise ValueError('ملف الفيديو تغيّر أثناء التفريغ؛ أعد التحليل')
         store_video(pid,a,record)
@@ -343,7 +770,7 @@ def draft_context(p,j,selected):
     for i,a in enumerate(selected):
         if 'duration' not in a: a.update(probe(Path(a['path'])))
         metas.append({k:a[k] for k in ['id','name','duration','width','height','audio','reference']})
-        record=vl.current_record(p,a)
+        record=current_video_record(p,a)
         if record and record.get('transcript'):
             text+='\nSOURCE '+a['name']+' · automatic ASR, not reviewed:\n'+vl.transcript_text(record)[:30000]+'\nPer-video analysis: '+json.dumps(record.get('analysis'),ensure_ascii=False)
             text+='\nSpeech take suggestions (hypotheses; source times): '+json.dumps(se.picks(record['transcript']),ensure_ascii=False)
@@ -356,7 +783,7 @@ def draft_context(p,j,selected):
                 command([FFMPEG,'-v','error','-ss',str(a['duration']*fraction),'-i',a['path'],'-frames:v','1','-vf','scale=540:-2','-y',str(output)],60)
                 if output.exists(): frames.append(output)
     for ref in [a for a in p['assets'] if a['id'] in p.get('approved_reference_ids',[]) and a['id'] not in {x['id'] for x in selected}][:4]:
-        record=vl.current_record(p,ref)
+        record=current_video_record(p,ref)
         if record and record.get('folder'):
             cached=sorted(Path(record['folder']).glob('frame-*.jpg'))
             if cached:
@@ -364,7 +791,23 @@ def draft_context(p,j,selected):
                 frames.extend([cached[0],cached[len(cached)//2]])
     return text,metas,frames
 
-def draft(pid,request,j,ids,production=False):
+def select_production_engine(p):
+    chosen=p.get('renderer')
+    if chosen=='hybrid':
+        if hybrid_ready(): return 'hybrid'
+        raise ValueError('محرك الفيديو السريع الهجين غير جاهز على هالجهاز')
+    if chosen=='remotion':
+        if rm.ready(): return 'remotion'
+        raise ValueError('محرك الفيديو يحتاج إعداد Remotion')
+    if chosen=='hyperframes':
+        if hf.ready(): return 'hyperframes'
+        raise ValueError('محرك الفيديو يحتاج إعداد Hyperframes')
+    if hybrid_ready(): return 'hybrid'
+    if rm.ready(): return 'remotion'
+    if hf.ready(): return 'hyperframes'
+    raise ValueError('محرك الفيديو يحتاج إعداد Hybrid أو Remotion أو Hyperframes')
+
+def draft(pid,request,j,ids,production=False,renderer=None):
     p=project(pid)
     if not p['analysis_at']: raise ValueError('حلّل المشروع بالبداية حتى نستخدم هويته')
     selected=[a for a in p['assets'] if a['id'] in ids]
@@ -378,19 +821,25 @@ def draft(pid,request,j,ids,production=False):
             j['prefix']=f'أفهم المقطع أو المرجع الجديد فقط {i+1} / {len(needed)} · '+a['name']; analyze_one(pid,a,j)
     j.pop('prefix',None); p=project(pid); selected=[a for a in p['assets'] if a['id'] in ids]
     text,meta,frames=draft_context(p,j,selected)
-    production_engine=p.get('renderer') if p.get('renderer') in ['hyperframes','remotion'] else 'hyperframes'
+    eff_p={**p,'renderer':renderer} if renderer else p
+    production_engine=select_production_engine(eff_p) if production else (eff_p.get('renderer') if eff_p.get('renderer') in rs.PRODUCTION_RENDERERS else 'hybrid')
     production_rules=(f'\nRender path is local {production_engine} 1080p. Shape the creative sequence around the emotional effect requested in the brief, while respecting saved brand identity and approved aesthetic direction. Do not reduce the brief to generic promotional overlays; use only supported source footage and text controls. Plan restrained, readable timed text layers. motion chooses plain/kinetic/paper/fade/pop/blur or inherit. textY 15-75 percent: protect faces and existing text. textStart/textEnd are relative to each trimmed clip: 0 <= textStart < textEnd <= end-start. Keep text <=90 characters and 1-2 short lines. Use meaningful phrases; never claim unknown offers, names, course prices or outcomes. Preserve coherent original speech: choose full short phrases using saved ASR timecodes, without pretending the ASR is verified. If source speech already explains the idea, support it instead of contradicting it. No music/TTS or generated image assets.\n' if production else '')
     result=ask_agent(pid,RULES+'\n'+se.RULES+production_rules+'\nBuild an editable rough cut using ONLY supplied asset ids. Use short accurate promotional overlay text, not a claimed transcript. Choose in/out within durations. No invented voiceovers or generated scenes. Target 10-30 seconds. Saved motion_style controls overlay rendering: plain=quiet text, kinetic=restrained entrance/hold/exit, paper=text card only; never imply generated cutout B-roll or continuous scene morphs. Write short overlays readable with that mode. This is a visual rough cut; preserve original audio.\nProfile: '+json.dumps(p['profile'],ensure_ascii=False)+'\nIraqi audience and objective: '+json.dumps(iq.market(p.get('market')),ensure_ascii=False)+'\nLatest review suggestions (hypotheses only): '+json.dumps(p.get('reviews',[])[-1].get('fixes',[]) if p.get('reviews') else [],ensure_ascii=False)+'\nRequest: '+request+'\nSaved source context: '+text+'\nAssets: '+json.dumps(meta,ensure_ascii=False),(PRODUCTION_SCHEMA if production else PLAN_SCHEMA),frames,j)
     if any(c.get('asset') not in ids for c in result['clips']): raise ValueError('المسودة اقترحت مقطع مو مختار؛ المرجع للستايل فقط')
     tl=[{**c,'id':uuid.uuid4().hex[:8],'mute':False,'motion':c.get('motion','inherit')} for c in result['clips']]
     with LOCK:
-        p=project(pid); validate_timeline(p,tl); history(p); p['timeline']=tl; p['layers']=[]; p['draft_reason']=result['reason']; p['draft_memory_revision']=pm.memory(p)['revision']
-        if production:p['renderer']=production_engine
-        works.begin(p,DATA/pid,str(request or result['reason'])[:100]);save(p)
-        if production: p['renderer']=production_engine; save(p)
+        p=project(pid); validate_timeline(p,tl); history(p); works.checkpoint(p,DATA/pid)
+        candidate=copy.deepcopy(p)
+        candidate.update(timeline=tl,layers=[],draft_reason=result['reason'],draft_memory_revision=pm.memory(p)['revision'],updated=time.time())
+        if production: candidate['renderer']=production_engine
+        works.begin(p,DATA/pid,str(request or result['reason'])[:100],edit=works.state(candidate))
+        p.update(timeline=tl,layers=[],draft_reason=result['reason'],draft_memory_revision=pm.memory(p)['revision'],updated=time.time())
+        if production: p['renderer']=production_engine
+        save(p)
     j['completion_message']='المسودة جاهزة باستخدام ذاكرة '+p['name']+' ✅'
-def produce(pid,request,j,ids):
-    draft(pid,request,j,ids,production=True)
+def produce(pid,request,j,ids,renderer=None):
+    if renderer: draft(pid,request,j,ids,production=True,renderer=renderer)
+    else: draft(pid,request,j,ids,production=True)
     export(pid,j)
 
 def prepare_voiceover(pid,request,j):
@@ -451,57 +900,128 @@ def apply_cutout(pid,spec,j):
         save(p)
     j['completion_message']='نسخة العزل جاهزة بالتايم لاين؛ الأصل محفوظ، وتگدر تتراجع ✅'
 
-def command(cmd,timeout=180):
-    r=subprocess.run(cmd,capture_output=True,text=True,timeout=timeout)
+def _basic_node_env():
+    env=hf.environment()
+    if not env.get('SADEQ_PLAYWRIGHT') and not (ROOT/'node_modules/playwright').exists():
+        candidates=[]
+        cfg=Path.home()/'.config/sadeq-studio/runtime.json'
+        if cfg.is_file():
+            try:
+                rt=Path(json.loads(cfg.read_text())['runtime_root']).expanduser()
+                candidates.append(rt/'node_modules/playwright')
+            except (OSError,ValueError,KeyError,TypeError): pass
+        for cand in candidates:
+            if cand.exists():
+                env['SADEQ_PLAYWRIGHT']=str(cand); break
+    return env
+
+def command(cmd,timeout=180,env=None):
+    r=subprocess.run(cmd,capture_output=True,text=True,timeout=timeout,env=env)
     if r.returncode: raise ValueError(r.stderr[-1400:])
     return r
 
 def motion_mode(c,p):
     mode=c.get('motion','inherit'); return p.get('motion_style','plain') if mode=='inherit' else mode
 
-def export(pid,j):
+def export(pid,j,renderer=None,export_settings=None):
     started=time.monotonic()
-    try:return _export(pid,j)
+    try:return _export(pid,j,renderer=renderer,export_settings=export_settings)
     finally:
         rr.finish(j);j['render_seconds']=round(time.monotonic()-started,3)
         if j.get('export_version'):
             folder=DATA/pid/'exports'/j['export_version']
             write(folder/'performance.json',{k:j[k] for k in ['render_seconds','timings','clip_cache','concurrency','encoding_mode'] if k in j})
 
-def _export(pid,j):
-    p=project(pid); output=rs.settings(p); tl=validate_timeline(p,copy.deepcopy(p['timeline']))
+def _export(pid,j,renderer=None,export_settings=None):
+    p=project(pid)
+    active_renderer=renderer or p.get('renderer','basic')
+    if not rs.is_valid_renderer(active_renderer): raise ValueError('محرك غير معروف')
+    eff_p={**p,'renderer':active_renderer}
+    if export_settings is not None:
+        eff_p['export_settings']=rs.settings(eff_p,export_settings)
+    output=rs.settings(eff_p); tl=validate_timeline(p,copy.deepcopy(p['timeline']))
     if not tl: raise ValueError('ضيف مقاطع للتايم لاين')
     voice=vo.active(p); total=sum(c['end']-c['start'] for c in tl)
     if voice and voice[0]['offset']>=total: raise ValueError('بداية التعليق بعد نهاية الفيديو؛ عدّل توقيته')
-    if p.get('layers') and p.get('renderer','basic')=='basic':raise ValueError('الطبقات تحتاج محرك 1080')
-    ly.validate(p,p.get('layers',[]))
-    if p.get('renderer','basic')=='basic' and any('textStart' in c or 'textEnd' in c for c in tl): raise ValueError('توقيت طبقة النص يحتاج محرك 1080')
+    if p.get('layers') and active_renderer=='basic':raise ValueError('الطبقات تحتاج محرك 1080')
+    _validate_layers_for_renderer(p,p.get('layers',[]),active_renderer)
+    if active_renderer=='basic' and any('textStart' in c or 'textEnd' in c for c in tl): raise ValueError('توقيت طبقة النص يحتاج محرك 1080')
     font=typo.font(p)
     if not font.exists(): raise ValueError('الخط المختار مو موجود')
     version=time.strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex[:4]; out=DATA/pid/'exports'/version; out.mkdir(parents=True)
     j['export_version']=version
     write(out/'edit.json',p)
-    if p.get('renderer') in ['hyperframes','remotion']:
-        engine=rm if p['renderer']=='remotion' else hf
-        w,h,expected=engine.render(p,out,probe,command,font,j)
+    if active_renderer=='hybrid':
+        if not hybrid_ready(): raise ValueError('محرك الفيديو السريع الهجين غير جاهز على هالجهاز')
+        w,h,fps=rs.dimensions(eff_p)
+        work_spec,has_v2_vo=_build_hybrid_work_spec(eff_p)
+        font_css=_collect_work_font_css(eff_p)
+        need_behind=_has_behind_subject_layers(work_spec)
+        need_head_box=_needs_head_box(work_spec)
+        matte_fn=(lambda info:_vision_matte_adapter(info,want_head_box=need_head_box)) if need_behind else None
+        def on_progress(ev):
+            phase=ev.get('phase','render')
+            j['progress']=ev.get('progress',0)
+            if 'rendered_frames' in ev: j['rendered_frames']=ev['rendered_frames']
+            if 'total_frames' in ev: j['total_frames']=ev['total_frames']
+            j['message']={'prepare':'أجهّز مسارات المحرك الهجين…','bake':'أرسم الطبقات والخطوط العربية…','done':'اكتمل التصدير ✅'}.get(phase,f'أصدّر بالمحرك السريع الهجين… {j["progress"]:.0f}%')
+        rr.phase(j,'hybrid','أصدّر الفيديو بالمحرك السريع الهجين…')
+        metrics=hr.render_work(work_spec,out/'final.mp4',width=w,height=h,fps=fps,data_dir=DATA,font_css=font_css,vision_matte_fn=matte_fn,progress_cb=on_progress)
+        j['encoding_mode']=metrics.get('codec')
+        j['hybrid_timings']=metrics.get('timings',{})
+        if not has_v2_vo and voice:
+            rr.phase(j,'verify','أمزج التعليق الصوتي وأتأكد من الجودة…')
+            vo.mix_export(p,out,metrics['duration'],FFMPEG,command,j,has_audio=probe(out/'final.mp4')['audio'])
+        actual=probe(out/'final.mp4')
+        if (actual['width'],actual['height'])!=(w,h) or abs(actual['fps']-output['fps'])>.1:raise ValueError('دقة أو فريمات الملف الناتج تختلف عن الإعدادات')
+        if abs(actual['duration']-metrics['duration'])>.25: raise ValueError('توقيت ملف hybrid الناتج يحتاج مراجعة')
+        qa_summary=None
+        try:
+            src_sample,src_t,exp_t=_first_clip_color_sample(p,work_spec)
+            qa_work={**work_spec,'assets':p.get('assets',[]),'overlay_assets':p.get('overlay_assets',[])}
+            qa_report=eqa.inspect_export(out/'final.mp4',expected_width=w,expected_height=h,expected_fps=output['fps'],source_sample_path=src_sample,source_t=src_t,export_t=exp_t,work=qa_work)
+            write(out/'qa_report.json',qa_report)
+            qa_summary=_compact_qa_summary(qa_report)
+            j['qa']=qa_summary
+        except Exception as qa_err:
+            j['qa_error']=str(qa_err)[:300]
+        wid=p.get('active_work_id')
+        exp_rec={'work_id':wid,'version':version,'duration':actual['duration'],'width':w,'height':h,'fps':actual['fps'],'resolution':output['resolution'],'path':str(out/'final.mp4'),'at':time.time(),'edit_fingerprint':iq.fingerprint(p),'engine':'hybrid','engine_version':'hybrid-1.0'}
+        if wid:
+            exp_rec['review_url']=f'/review/{pid}/{wid}'
+            j['review_url']=exp_rec['review_url']
+        if qa_summary is not None:
+            exp_rec['qa']=qa_summary
+        with LOCK:
+            latest=project(pid); latest['exports'].append(exp_rec); save(latest)
+        j['completion_message']=f'الفيديو جاهز بالمحرك السريع {w}×{h} · {output["fps"]} فريم، والمسودة قابلة للتعديل ✅'
+        return
+    if active_renderer in ['hyperframes','remotion']:
+        engine=rm if active_renderer=='remotion' else hf
+        w,h,expected=engine.render(eff_p,out,probe,command,font,j)
         rr.phase(j,'verify','أمزج الصوت وأتأكد من الجودة والمدة والفريمات…')
         vo.mix_export(p,out,expected,FFMPEG,command,j,has_audio=probe(out/'final.mp4')['audio'])
         actual=probe(out/'final.mp4')
         if (actual['width'],actual['height'])!=(w,h) or abs(actual['fps']-output['fps'])>.01:raise ValueError('دقة أو فريمات الملف الناتج تختلف عن الإعدادات')
-        if abs(actual['duration']-expected)>.15: raise ValueError('توقيت ملف '+p['renderer']+' الناتج يحتاج مراجعة')
+        if abs(actual['duration']-expected)>.15: raise ValueError('توقيت ملف '+active_renderer+' الناتج يحتاج مراجعة')
+        wid=p.get('active_work_id')
+        exp_rec={'work_id':wid,'version':version,'duration':actual['duration'],'width':w,'height':h,'fps':actual['fps'],'resolution':output['resolution'],'path':str(out/'final.mp4'),'at':time.time(),'edit_fingerprint':iq.fingerprint(p),'engine':active_renderer,'engine_version':engine.VERSION}
+        if wid:
+            exp_rec['review_url']=f'/review/{pid}/{wid}'
+            j['review_url']=exp_rec['review_url']
         with LOCK:
-            latest=project(pid); latest['exports'].append({'work_id':p.get('active_work_id'),'version':version,'duration':actual['duration'],'width':w,'height':h,'fps':actual['fps'],'resolution':output['resolution'],'path':str(out/'final.mp4'),'at':time.time(),'edit_fingerprint':iq.fingerprint(p),'engine':p['renderer'],'engine_version':engine.VERSION}); save(latest)
+            latest=project(pid); latest['exports'].append(exp_rec); save(latest)
         j['completion_message']=f'الفيديو جاهز {w}×{h} · {output["fps"]} فريم، والمسودة قابلة للتعديل ✅'
         return
-    j['message']='أجهّز النص العربي…'
-    command(['node',str(ROOT/'caption.cjs'),str(out/'edit.json'),str(out)],120)
+    if any(c.get('text') and motion_mode(c,p)=='plain' for c in tl):
+        j['message']='أجهّز النص العربي…'
+        command([hf.node(),str(ROOT/'caption.cjs'),str(out/'edit.json'),str(out)],120,env=_basic_node_env())
     if any(c.get('text') and motion_mode(c,p) in ['kinetic','paper','fade','pop','blur'] for c in tl):
         j['message']='أرسم حركة النص إطار بإطار…'
-        command(['node',str(ROOT/'motion.cjs'),str(out/'edit.json'),str(out)],max(180,math.ceil(sum(c['end']-c['start'] for c in tl)*20)))
+        command([hf.node(),str(ROOT/'motion.cjs'),str(out/'edit.json'),str(out)],max(180,math.ceil(sum(c['end']-c['start'] for c in tl)*20)),env=_basic_node_env())
     w,h=(720,1280) if p.get('ratio','9:16')=='9:16' else (1280,720)
     for i,c in enumerate(tl):
         a=next(a for a in p['assets'] if a['id']==c['asset']); meta=probe(Path(a['path']))
-        if meta['hdr']: raise ValueError('المقطع HDR؛ يحتاج تحويل Apple إلى SDR قبل هالتصدير حتى نحافظ على ألوانه')
         j['message']=f'أصدّر المقطع {i+1} من {len(tl)}'; dur=c['end']-c['start']
         cmd=[FFMPEG,'-v','error','-ss',str(c['start']),'-t',str(dur),'-i',a['path']]
         image=out/f'caption-{i}.png'
@@ -509,20 +1029,28 @@ def _export(pid,j):
         if motion.exists(): cmd+=['-i',str(motion)]
         elif image.exists(): cmd+=['-loop','1','-i',str(image)]
         if not meta['audio'] or c['mute']: cmd+=['-f','lavfi','-i','anullsrc=r=48000:cl=stereo']
-        vf=f'[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30[base];'
+        hdr=(','+rr.HDR_TONEMAP_FILTER) if meta.get('hdr') else ''
+        vf=f'[0:v]scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2{hdr},pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30[base];'
         if motion.exists(): vf+='[1:v]format=rgba[title];[base][title]overlay=0:0:shortest=1[v]'
         elif image.exists(): vf+=f'[1:v]format=rgba,fade=t=in:st=0:d=0.2:alpha=1[title];[base][title]overlay=0:0:shortest=1[v]'
         else: vf+='[base]null[v]'
-        audio='0:a:0' if meta['audio'] and not c['mute'] else ('2:a:0' if image.exists() else '1:a:0')
-        cmd+=['-filter_complex',vf,'-map','[v]','-map',audio,'-t',str(dur),'-c:v','libx264','-preset','fast','-crf','20','-pix_fmt','yuv420p','-c:a','aac','-ar','48000','-ac','2','-movflags','+faststart','-y',str(out/f'part-{i}.mp4')]
+        audio='0:a:0' if meta['audio'] and not c['mute'] else ('2:a:0' if (motion.exists() or image.exists()) else '1:a:0')
+        cmd+=['-filter_complex',vf,'-map','[v]','-map',audio,'-t',str(dur),'-c:v','libx264','-preset','fast','-crf','20','-pix_fmt','yuv420p']
+        if meta.get('hdr'): cmd+=['-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709']
+        cmd+=['-c:a','aac','-ar','48000','-ac','2','-movflags','+faststart','-y',str(out/f'part-{i}.mp4')]
         command(cmd,300)
     (out/'concat.txt').write_text('\n'.join(f"file 'part-{i}.mp4'" for i in range(len(tl))))
     command([FFMPEG,'-v','error','-f','concat','-safe','0','-i',str(out/'concat.txt'),'-c','copy','-movflags','+faststart','-y',str(out/'final.mp4')],120)
     vo.mix_export(p,out,total,FFMPEG,command,j,has_audio=probe(out/'final.mp4')['audio'])
     actual=probe(out/'final.mp4'); expected=sum(c['end']-c['start'] for c in tl)
     if abs(actual['duration']-expected)>.2*len(tl): raise ValueError('توقيت الملف الناتج يحتاج مراجعة')
+    wid=p.get('active_work_id')
+    exp_rec={'work_id':wid,'version':version,'duration':actual['duration'],'width':w,'height':h,'fps':actual['fps'],'resolution':'720','path':str(out/'final.mp4'),'at':time.time(),'edit_fingerprint':iq.fingerprint(p)}
+    if wid:
+        exp_rec['review_url']=f'/review/{pid}/{wid}'
+        j['review_url']=exp_rec['review_url']
     with LOCK:
-        latest=project(pid); latest['exports'].append({'work_id':p.get('active_work_id'),'version':version,'duration':actual['duration'],'width':w,'height':h,'fps':actual['fps'],'resolution':'720','path':str(out/'final.mp4'),'at':time.time(),'edit_fingerprint':iq.fingerprint(p)}); save(latest)
+        latest=project(pid); latest['exports'].append(exp_rec); save(latest)
 
 
 def review_context(p,j):
@@ -531,10 +1059,7 @@ def review_context(p,j):
     fp=iq.fingerprint(p); rid=uuid.uuid4().hex[:12]; folder=DATA/p['id']/'reviews'/rid; folder.mkdir(parents=True)
     exported=None
     for e in reversed(p.get('exports',[])):
-        previous=e.get('edit_fingerprint')
-        snapshot=Path(e['path']).parent/'edit.json'
-        if previous is None: previous=None  # legacy exports lack a recorded source fingerprint
-        if previous==fp and Path(e['path']).exists(): exported=e; break
+        if e.get('edit_fingerprint')==fp and Path(e['path']).exists(): exported=e; break
     duration=sum(c['end']-c['start'] for c in tl)
     times=sorted({round(min(t,max(0,duration-.05)),3) for t in [0,.75,1.5,3,duration*.5,duration*.85,duration-.15]})
     # Sample actual clip boundaries as well; maintain bounded context and label each timestamp.
@@ -579,6 +1104,682 @@ def review_video(pid,j):
         if iq.fingerprint(latest)!=fp: raise ValueError('الفيديو تغيّر أثناء المراجعة؛ أعد التقييم للنسخة الجديدة')
         latest.setdefault('reviews',[]).append(result); save(latest)
 
+_SEARCH_DIAC_RE=re.compile(r'[\u064b-\u065f\u0670\u0640]')
+_SEARCH_TRANS=str.maketrans('أإآٱىةگچپڤ','اااايهقجبف')
+
+def _search_norm(text):
+    s=unicodedata.normalize('NFKC',str(text or '')).casefold()
+    s=_SEARCH_DIAC_RE.sub('',s).translate(_SEARCH_TRANS)
+    return ' '.join(s.split())
+
+def search_media(pid,query='',limit=30):
+    p=project(pid)
+    limit=max(1,min(100,int(limit)))
+    norm_q=_search_norm(query)
+    tokens=[tok for tok in norm_q.split() if tok]
+    results=[]
+    for a in p.get('assets',[]):
+        rec=load_video_record(p,a['id']) or {}
+        stale=bool(rec and not vl.current_record(p,a))
+        t=rec.get('transcript') if isinstance(rec.get('transcript'),dict) else {}
+        analysis=rec.get('analysis') if isinstance(rec.get('analysis'),dict) else {}
+        prosody=t.get('prosody') if isinstance(t.get('prosody'),dict) else {}
+        name_blob=_search_norm(a.get('name',''))
+        analysis_parts=[analysis.get('summary','')]
+        for field in ('topics','visual_style','visible_text','speech_notes'):
+            vals=analysis.get(field)
+            if isinstance(vals,list): analysis_parts.extend(str(x) for x in vals)
+        analysis_blob=_search_norm(' '.join(str(x) for x in analysis_parts if x))
+        segments=t.get('segments') if isinstance(t.get('segments'),list) else []
+        transcript_text_raw=t.get('text') or ' '.join(str(s.get('text','')) for s in segments if isinstance(s,dict))
+        transcript_blob=_search_norm(transcript_text_raw)
+        prosody_parts=[]
+        if prosody.get('annotated_transcript'): prosody_parts.append(str(prosody['annotated_transcript']))
+        if isinstance(prosody.get('emphasis_words'),list):
+            prosody_parts.extend(str(w.get('text',w) if isinstance(w,dict) else w) for w in prosody['emphasis_words'])
+        if isinstance(prosody.get('prosody_summary'),dict):
+            prosody_parts.append(json.dumps(prosody['prosody_summary'],ensure_ascii=False))
+        elif isinstance(t.get('prosody_summary'),dict):
+            prosody_parts.append(json.dumps(t['prosody_summary'],ensure_ascii=False))
+        prosody_blob=_search_norm(' '.join(prosody_parts))
+
+        combined=' '.join(x for x in (name_blob,transcript_blob,prosody_blob,analysis_blob) if x)
+        matched_in=[]
+        snippets=[]
+        score=0.0
+        if not tokens:
+            score=1.0
+        else:
+            if not all(tok in combined for tok in tokens):
+                continue
+            if norm_q in name_blob or any(tok in name_blob for tok in tokens):
+                matched_in.append('filename'); score+=3.0 + (2.0 if norm_q in name_blob else 0.0)
+            if norm_q in transcript_blob or any(tok in transcript_blob for tok in tokens):
+                matched_in.append('transcript'); score+=4.0 + (2.0 if norm_q in transcript_blob else 0.0)
+                for seg in segments:
+                    if not isinstance(seg,dict): continue
+                    sn=_search_norm(seg.get('text',''))
+                    if norm_q in sn or any(tok in sn for tok in tokens):
+                        snippets.append({'start':seg.get('start',0),'end':seg.get('end',0),'text':str(seg.get('text',''))[:240]})
+                        if len(snippets)>=5: break
+            if norm_q in analysis_blob or any(tok in analysis_blob for tok in tokens):
+                matched_in.append('analysis'); score+=3.0 + (1.5 if norm_q in analysis_blob else 0.0)
+            if norm_q in prosody_blob or any(tok in prosody_blob for tok in tokens):
+                matched_in.append('prosody'); score+=2.0
+        row={
+            'asset':copy.deepcopy(a),
+            'asset_id':a['id'],
+            'name':a['name'],
+            'score':round(score,2),
+            'matched_in':matched_in,
+            'analysis_status':'stale' if stale else rec.get('status','pending'),
+            'speech_status':t.get('status'),
+            'summary':analysis.get('summary','') if isinstance(analysis,dict) else '',
+            'topics':list(analysis.get('topics',[])) if isinstance(analysis.get('topics'),list) else [],
+            'visible_text':list(analysis.get('visible_text',[])) if isinstance(analysis.get('visible_text'),list) else [],
+            'prosody_summary':prosody.get('prosody_summary') or t.get('prosody_summary'),
+            'snippets':snippets,
+        }
+        results.append(row)
+    results.sort(key=lambda r:(-r['score'],r['name']))
+    return {'project_id':pid,'query':query,'total_assets':len(p.get('assets',[])),'matched':len(results),'results':results[:limit]}
+
+def _extract_edit_spec_payload(d):
+    if isinstance(d.get('spec'),dict):
+        spec=copy.deepcopy(d['spec'])
+    else:
+        spec_keys={'schema_version','style_pack','aspect','ratio','renderer','clips','v2_clips','captions','beats','music','voiceover','title','reason','work_id','memory_revision','base_fingerprint','asset_fingerprints'}
+        spec={k:copy.deepcopy(d[k]) for k in spec_keys if k in d}
+    for tk in tv2.CONFLICT_TOKEN_KEYS:
+        if tk in d and tk not in spec:
+            spec[tk]=copy.deepcopy(d[tk])
+    return spec
+
+def _hydrated_media_for_assets(p,asset_ids):
+    known={a['id']:a for a in p.get('assets',[])}
+    transcripts={}; media_analysis={}
+    for aid in asset_ids:
+        a=known.get(aid)
+        if not a: continue
+        rec=current_video_record(p,a) or load_video_record(p,aid)
+        if not rec: continue
+        if isinstance(rec.get('transcript'),dict): transcripts[aid]=rec['transcript']
+        ma={}
+        if isinstance(rec.get('analysis'),dict): ma.update(rec['analysis'])
+        if isinstance(rec.get('visual_anchors'),dict): ma.update(rec['visual_anchors'])
+        if ma: media_analysis[aid]=ma
+    return transcripts,media_analysis
+
+def _verify_conflict_tokens(p,d,spec,referenced_ids,require_all=True,require_work_id=True):
+    known={a['id']:a for a in p.get('assets',[])}
+    mem_rev=d['memory_revision'] if 'memory_revision' in d else spec.get('memory_revision')
+    base_fp=d['base_fingerprint'] if 'base_fingerprint' in d else spec.get('base_fingerprint')
+    afp=d['asset_fingerprints'] if 'asset_fingerprints' in d else spec.get('asset_fingerprints')
+    has_wid=('work_id' in d) or ('work_id' in spec)
+    req_wid=d['work_id'] if 'work_id' in d else spec.get('work_id')
+
+    if require_all or mem_rev is not None:
+        if mem_rev!=pm.memory(p)['revision']:
+            raise ApiError('ذاكرة المشروع تغيّرت؛ اقرأ السياق الجديد قبل التعديل',400,{'ok':False,'error':'ذاكرة المشروع تغيّرت؛ اقرأ السياق الجديد قبل التعديل','errors':[{'field':'memory_revision','item_id':None,'message':'memory_revision mismatch'}],'warnings':[]})
+    if require_all or base_fp is not None:
+        if base_fp!=edit_fingerprint(p):
+            raise ApiError('التعديلات الحالية تغيّرت؛ اقرأ السياق الجديد قبل التعديل',400,{'ok':False,'error':'التعديلات الحالية تغيّرت؛ اقرأ السياق الجديد قبل التعديل','errors':[{'field':'base_fingerprint','item_id':None,'message':'base_fingerprint mismatch'}],'warnings':[]})
+    if require_all and require_work_id:
+        if p.get('active_work_id') is not None and not has_wid:
+            raise ApiError('حدد work_id الحالي قبل التعديل',400,{'ok':False,'error':'حدد work_id الحالي قبل التعديل','errors':[{'field':'work_id','item_id':None,'message':'work_id required'}],'warnings':[]})
+    if has_wid:
+        if req_wid!=p.get('active_work_id'):
+            raise ApiError('الفيديو المفتوح تغيّر؛ اقرأ السياق الجديد قبل التعديل',400,{'ok':False,'error':'الفيديو المفتوح تغيّر؛ اقرأ السياق الجديد قبل التعديل','errors':[{'field':'work_id','item_id':req_wid,'message':'work_id mismatch'}],'warnings':[]})
+        if req_wid is not None:
+            works.find(p,req_wid)
+
+    if require_all or afp is not None:
+        if not isinstance(afp,dict):
+            raise ApiError('بصمات ملفات اللقطات مطلوبة',400,{'ok':False,'error':'بصمات ملفات اللقطات مطلوبة','errors':[{'field':'asset_fingerprints','item_id':None,'message':'asset_fingerprints must be a dict'}],'warnings':[]})
+        missing=[aid for aid in referenced_ids if aid not in afp]
+        if missing:
+            raise ApiError('بصمة مقطع غير موجودة في asset_fingerprints',400,{'ok':False,'error':'بصمة مقطع غير موجودة في asset_fingerprints','errors':[{'field':'asset_fingerprints','item_id':missing[0],'message':f'Missing fingerprint for asset {missing[0]}'}],'warnings':[]})
+        for aid,fp_val in afp.items():
+            if aid not in known or fp_val!=vl.fingerprint(known[aid]):
+                raise ApiError('ملفات اللقطات تغيّرت؛ اقرأ سياقها الجديد',400,{'ok':False,'error':'ملفات اللقطات تغيّرت؛ اقرأ سياقها الجديد','errors':[{'field':'asset_fingerprints','item_id':aid,'message':f'Stale or unknown asset fingerprint for {aid}'}],'warnings':[]})
+
+def compile_spec_request(d,host):
+    if not isinstance(d,dict): raise ApiError('طلب التصريف غير صالح')
+    pid=d.get('project_id') or d.get('id')
+    if not pid: raise ApiError('حدد project_id')
+    dry_run=bool(d.get('dry_run',False))
+    spec=_extract_edit_spec_payload(d)
+    t0=time.perf_counter()
+    with LOCK:
+        p=project(pid)
+        if not dry_run:
+            if JOBS.get(pid,{}).get('running'): raise ApiError('انتظر العملية الحالية قبل التصريف')
+            if p.get('memory_document_warnings'): raise ApiError('صلّح ملفات الذاكرة قبل التصريف')
+
+        check=sc.validate_edit_spec(spec,data_dir=DATA)
+        errors=list(check.get('errors',[]))
+        warnings=list(check.get('warnings',[]))
+
+        known={a['id']:a for a in p.get('assets',[])}
+        referenced=[]
+        for idx,c in enumerate(spec.get('clips') or []):
+            if not isinstance(c,dict): continue
+            aid=c.get('asset')
+            if aid not in known:
+                errors.append({'field':f'clips[{idx}].asset','item_id':c.get('id'),'index':idx,'message':f'Asset {aid!r} does not belong to project {pid}'})
+                continue
+            if aid not in referenced: referenced.append(aid)
+            try:
+                meta=probe(Path(known[aid]['path']))
+                s_val=float(c.get('start',0)); e_val=float(c.get('end',0))
+                if not (0<=s_val<e_val<=meta['duration']+.05):
+                    errors.append({'field':f'clips[{idx}]','item_id':c.get('id'),'index':idx,'message':f'Clip range [{s_val}, {e_val}] exceeds media duration {meta["duration"]:.3f}s'})
+            except Exception as ex:
+                errors.append({'field':f'clips[{idx}].asset','item_id':c.get('id'),'index':idx,'message':str(ex)})
+        for idx,vc_item in enumerate(spec.get('v2_clips') or []):
+            if not isinstance(vc_item,dict): continue
+            aid=vc_item.get('asset')
+            if aid not in known:
+                errors.append({'field':f'v2_clips[{idx}].asset','item_id':vc_item.get('id'),'index':idx,'message':f'V2 asset {aid!r} does not belong to project {pid}'})
+            elif aid not in referenced: referenced.append(aid)
+        for aid in (d.get('selected_assets') or []):
+            if isinstance(aid,str) and aid not in referenced: referenced.append(aid)
+
+        if errors:
+            elapsed_ms=round((time.perf_counter()-t0)*1000.0,3)
+            if dry_run:
+                return {'ok':False,'work':None,'warnings':warnings,'errors':errors,'compiled_ms':elapsed_ms}
+            raise ApiError(errors[0]['message'],400,{'ok':False,'error':errors[0]['message'],'errors':errors,'warnings':warnings,'compiled_ms':elapsed_ms})
+
+        has_wid=('work_id' in d) or ('work_id' in spec)
+        if not dry_run:
+            _verify_conflict_tokens(p,d,spec,referenced,require_all=True,require_work_id=False)
+        else:
+            # In dry_run, validate any conflict tokens that WERE explicitly passed, without blocking pure spec validation
+            if any(k in d or k in spec for k in tv2.CONFLICT_TOKEN_KEYS):
+                try: _verify_conflict_tokens(p,d,spec,referenced,require_all=False,require_work_id=False)
+                except ApiError as ae:
+                    elapsed_ms=round((time.perf_counter()-t0)*1000.0,3)
+                    return {'ok':False,'work':None,'warnings':warnings,'errors':ae.payload.get('errors',[]),'compiled_ms':elapsed_ms}
+
+        renderer=spec.get('renderer') or d.get('renderer') or 'hybrid'
+        if not rs.is_valid_renderer(renderer):
+            raise ApiError('محرك الفيديو غير صالح')
+        spec['renderer']=renderer
+
+        transcripts,media_analysis=_hydrated_media_for_assets(p,referenced)
+        new_work=bool(d.get('new_work',False)) or (not has_wid and bool(p.get('active_work_id')))
+        existing_work=None if (new_work or not p.get('active_work_id')) else p
+        try:
+            compiled=sc.compile_edit_spec(
+                spec,
+                project_memory=_style_memory(p),
+                aligned_transcripts=transcripts,
+                media_analysis=media_analysis,
+                existing_work=existing_work,
+                data_dir=DATA,
+            )
+        except tv2.ValidationError as ve:
+            elapsed_ms=round((time.perf_counter()-t0)*1000.0,3)
+            if dry_run:
+                return {'ok':False,'work':None,'warnings':warnings,'errors':ve.errors,'compiled_ms':elapsed_ms}
+            raise ApiError(ve.message,400,{'ok':False,'error':ve.message,'errors':ve.errors,'warnings':warnings,'compiled_ms':elapsed_ms})
+
+        compiled_ms=round(float(compiled.get('compile_ms',round((time.perf_counter()-t0)*1000.0,3))),3)
+        if dry_run:
+            return {'ok':True,'work':compiled,'warnings':compiled.get('warnings',[]),'errors':[],'compiled_ms':compiled_ms,'dry_run':True}
+
+        output=rs.settings({**p,'renderer':renderer},d.get('export_settings',p.get('export_settings',{})))
+        updates={
+            'timeline':compiled['timeline'],
+            'layers':compiled['layers'],
+            'v2_clips':compiled.get('v2_clips',[]),
+            'caption_track':compiled.get('caption_track'),
+            'audio_tracks':compiled.get('audio_tracks'),
+            'film_finish':compiled.get('film_finish'),
+            'style_pack':compiled.get('style_pack'),
+            'edit_spec':compiled.get('edit_spec'),
+            'ratio':compiled.get('ratio',p.get('ratio','9:16')),
+            'renderer':renderer,
+            'typography':typo.settings(compiled.get('typography',p.get('typography'))),
+            'voiceover':vo.settings(p),
+            'export_settings':output,
+            'draft_reason':str(d.get('reason') or spec.get('reason') or ('Style Pack: '+str(compiled.get('style_pack',''))))[:2000],
+            'draft_origin':'calling_chat',
+            'draft_memory_revision':pm.memory(p)['revision'],
+            'updated':time.time(),
+        }
+        history(p)
+        if new_work or not p.get('active_work_id'):
+            works.checkpoint(p,DATA/pid)
+            candidate=copy.deepcopy(p); candidate.update(updates)
+            work_title=str(d.get('title') or spec.get('title') or updates['draft_reason'] or 'فيديو Style Pack')[:100]
+            works.begin(p,DATA/pid,work_title,edit=works.state(candidate))
+        p.update(updates)
+        save(p)
+        wid=p['active_work_id']
+        fp=edit_fingerprint(p)
+        return {
+            'ok':True,
+            'work':compiled,
+            'warnings':compiled.get('warnings',[]),
+            'errors':[],
+            'compiled_ms':compiled_ms,
+            'project_id':pid,
+            'work_id':wid,
+            'memory_revision':pm.memory(p)['revision'],
+            'edit_fingerprint':fp,
+            'base_fingerprint':fp,
+            'editor_url':'http://'+host+'/?project='+pid+'&work='+wid,
+            'review_url':f'/review/{pid}/{wid}',
+        }
+
+def patch_beat_request(d,host):
+    if not isinstance(d,dict): raise ApiError('طلب تعديل الـbeat غير صالح')
+    pid=d.get('project_id') or d.get('id')
+    if not pid: raise ApiError('حدد project_id')
+    beat_id=d.get('beat_id')
+    changes=d.get('changes')
+    dry_run=bool(d.get('dry_run',False))
+    if not isinstance(beat_id,str) or not beat_id.strip():
+        raise ApiError('حدد beat_id',400,{'ok':False,'error':'حدد beat_id','errors':[{'field':'beat_id','item_id':None,'message':'beat_id is required'}],'warnings':[]})
+    if not isinstance(changes,dict):
+        raise ApiError('حدد changes ككائن JSON',400,{'ok':False,'error':'حدد changes ككائن JSON','errors':[{'field':'changes','item_id':beat_id,'message':'changes must be an object'}],'warnings':[]})
+    with LOCK:
+        p=project(pid)
+        if not dry_run:
+            if JOBS.get(pid,{}).get('running'): raise ApiError('انتظر العملية الحالية قبل تعديل الـbeat')
+            if p.get('memory_document_warnings'): raise ApiError('صلّح ملفات الذاكرة قبل التعديل')
+        referenced=[]
+        for c in (p.get('timeline') or [])+(p.get('v2_clips') or []):
+            aid=c.get('asset') if isinstance(c,dict) else None
+            if aid and aid not in referenced: referenced.append(aid)
+        if not dry_run:
+            _verify_conflict_tokens(p,d,{},referenced,require_all=True)
+        transcripts,media_analysis=_hydrated_media_for_assets(p,referenced)
+        work_obj={
+            'schema_version':tv2.SCHEMA_VERSION,
+            'style_pack':p.get('style_pack'),
+            'ratio':p.get('ratio','9:16'),
+            'renderer':p.get('renderer','hybrid'),
+            'typography':p.get('typography'),
+            'profile_colors':copy.deepcopy(p.get('profile',{}).get('colors',['#f2eee5','#cb984f'])),
+            'timeline':copy.deepcopy(p.get('timeline',[])),
+            'v2_clips':copy.deepcopy(p.get('v2_clips') or []),
+            'caption_track':copy.deepcopy(p.get('caption_track')),
+            'layers':copy.deepcopy(p.get('layers',[])),
+            'audio_tracks':copy.deepcopy(p.get('audio_tracks') or {'voiceover':None,'music':None,'sfx':[],'targetLufs':-14.0}),
+            'film_finish':copy.deepcopy(p.get('film_finish') or {}),
+            'edit_spec':copy.deepcopy(p.get('edit_spec')),
+        }
+        try:
+            patched=sc.patch_beat(
+                work_obj,
+                beat_id,
+                changes,
+                project_memory=_style_memory(p),
+                aligned_transcripts=transcripts,
+                media_analysis=media_analysis,
+                data_dir=DATA,
+            )
+        except tv2.ValidationError as ve:
+            raise ApiError(ve.message,400,{'ok':False,'error':ve.message,'errors':ve.errors,'warnings':[]})
+        if not dry_run:
+            history(p)
+            p['timeline']=patched['timeline']
+            p['layers']=patched['layers']
+            p['v2_clips']=patched.get('v2_clips',[])
+            p['caption_track']=patched.get('caption_track')
+            p['audio_tracks']=patched.get('audio_tracks')
+            p['film_finish']=patched.get('film_finish')
+            p['edit_spec']=patched.get('edit_spec')
+            p['updated']=time.time()
+            save(p)
+        wid=p.get('active_work_id')
+        fp=edit_fingerprint(p)
+        return {
+            'ok':True,
+            'work':patched,
+            'warnings':patched.get('warnings',[]),
+            'errors':[],
+            'project_id':pid,
+            'work_id':wid,
+            'memory_revision':pm.memory(p)['revision'],
+            'edit_fingerprint':fp,
+            'base_fingerprint':fp,
+            'editor_url':'http://'+host+'/?project='+pid+('&work='+wid if wid else ''),
+            'review_url':(f'/review/{pid}/{wid}' if wid else None),
+        }
+
+def preflight_sheet_request(d):
+    if not isinstance(d,dict): raise ApiError('طلب معاينة Preflight غير صالح')
+    pid=d.get('project_id') or d.get('id')
+    if not pid: raise ApiError('حدد project_id')
+    p=project(pid)
+    target_p=copy.deepcopy(p)
+    req_wid=d.get('work_id')
+    if req_wid and req_wid!=p.get('active_work_id'):
+        works.open_work(target_p,DATA/pid,req_wid)
+    wid=req_wid or target_p.get('active_work_id') or 'draft'
+    if wid!='draft' and not re.fullmatch(r'[a-f0-9]{12}',wid):
+        raise ApiError('معرّف الفيديو غير صالح')
+    if not target_p.get('timeline'):
+        raise ApiError('ضيف مقاطع للتايم لاين أولاً قبل معاينة Preflight')
+    timestamps=d.get('timestamps')
+    if timestamps is not None:
+        if not isinstance(timestamps,list) or not timestamps or len(timestamps)>6:
+            raise ApiError('حدد من 1 إلى 6 توقيتات للمعاينة')
+        timestamps=[float(t) for t in timestamps]
+    w,h,fps=rs.dimensions({**target_p,'renderer':'hybrid'})
+    if d.get('width') and d.get('height'):
+        w=max(160,min(3840,int(d['width']))); h=max(160,min(3840,int(d['height'])))
+    work_spec,_=_build_hybrid_work_spec(target_p)
+    font_css=_collect_work_font_css(target_p)
+    out_png=DATA/pid/'works'/wid/'preflight.png'
+    res=hr.render_preflight_sheet(work_spec,out_png,timestamps=timestamps,width=w,height=h,data_dir=DATA,font_css=font_css,fps=fps)
+    elapsed_ms=round(float(res.get('elapsed_sec',0.0))*1000.0,1)
+    url=f'/preflight/{pid}/{wid}/preflight.png?v={int(time.time()*1000)}'
+    return {
+        'ok':True,
+        'path':str(out_png),
+        'url':url,
+        'timestamps':res.get('timestamps',[]),
+        'labels':res.get('labels',[]),
+        'width':res.get('width'),
+        'height':res.get('height'),
+        'tile_count':res.get('tile_count',len(res.get('timestamps',[]))),
+        'elapsed_ms':elapsed_ms,
+    }
+
+def vision_matte_request(d):
+    if not isinstance(d,dict): raise ApiError('طلب العزل غير صالح')
+    pid=d.get('project_id') or d.get('id')
+    if not pid: raise ApiError('حدد project_id')
+    p=project(pid)
+    aid=d.get('asset_id') or d.get('asset')
+    start=d.get('start'); end=d.get('end')
+    if not aid and d.get('clip_id'):
+        clip=next((c for c in p.get('timeline',[]) if c.get('id')==d['clip_id']),None)
+        if not clip: raise ApiError('المقطع مو موجود بالتايم لاين')
+        aid=clip['asset']
+        if start is None: start=clip['start']
+        if end is None: end=clip['end']
+    asset=next((a for a in p.get('assets',[]) if a['id']==aid),None)
+    if not asset: raise ApiError('المقطع مو مربوط بهالمشروع')
+    if not vc.is_available(): raise ApiError('عزل Apple Vision غير متوفر على هذا الجهاز')
+    res=vc.generate_alpha_matte(
+        src_path=asset['path'],
+        start=start,
+        end=end,
+        data_dir=DATA,
+        width=d.get('width'),
+        height=d.get('height'),
+        fps=float(d.get('fps',30)),
+        ema_alpha=float(d.get('ema_alpha',0.65)),
+        feather=float(d.get('feather',1.5)),
+        quality=str(d.get('quality','accurate')),
+        force=bool(d.get('force',False)),
+    )
+    return {'ok':True,'project_id':pid,'asset_id':asset['id'],**res}
+
+def _load_work_for_review(p,wid):
+    row=works.find(p,wid)
+    if wid==p.get('active_work_id'):
+        work_dict=works.state(p)
+    else:
+        snap=works.snapshot(DATA/p['id'],wid)
+        if not snap.is_file(): raise ApiError('مسودة الفيديو مو موجودة',404)
+        work_dict=works._normalize_saved(read(snap))
+    work_dict['work_id']=wid
+    work_dict['title']=row.get('title') or works.title(work_dict)
+    return work_dict,row
+
+def _work_exports_for_review(p,pid,wid):
+    items=[]
+    for e in (p.get('exports') or []):
+        if not isinstance(e,dict) or e.get('work_id')!=wid: continue
+        ver=e.get('version')
+        qa_val=e.get('qa')
+        if qa_val is None and e.get('path'):
+            qa_file=Path(e['path']).parent/'qa_report.json'
+            if qa_file.is_file():
+                try: qa_val=_compact_qa_summary(read(qa_file))
+                except (OSError,ValueError): qa_val=None
+        items.append({
+            'version':ver,
+            'url':f'/export/{pid}/{ver}/final.mp4',
+            'created_at':e.get('at'),
+            'renderer':e.get('engine','basic'),
+            'qa':qa_val,
+            'duration':e.get('duration'),
+            'width':e.get('width'),
+            'height':e.get('height'),
+            'fps':e.get('fps'),
+            'resolution':e.get('resolution'),
+        })
+    return items
+
+def review_get_request(pid,wid):
+    p=project(pid)
+    work_dict,row=_load_work_for_review(p,wid)
+    exports_list=_work_exports_for_review(p,pid,wid)
+    latest_export=exports_list[-1] if exports_list else None
+    review_data=rn.load_review(DATA,pid,wid)
+    brief=rn.build_agent_brief(p,work_dict,review_data)
+    return {
+        'ok':True,
+        'project_id':pid,
+        'project_name':p.get('name',''),
+        'work_id':wid,
+        'work_title':row.get('title') or work_dict.get('title') or wid,
+        'style_pack':work_dict.get('style_pack'),
+        'exports':exports_list,
+        'latest_export':latest_export,
+        'work':work_dict,
+        'review':review_data,
+        'agent_brief':brief,
+        'review_url':f'/review/{pid}/{wid}',
+        'open_review_notes':brief.get('open_count',0),
+    }
+
+def review_note_request(pid,wid,d):
+    if not isinstance(d,dict): raise ApiError('طلب إضافة الملاحظة غير صالح')
+    if 't' not in d: raise ApiError('وقت الملاحظة مطلوب')
+    with LOCK:
+        p=project(pid)
+        work_dict,_=_load_work_for_review(p,wid)
+        note=rn.add_note(
+            DATA,pid,wid,work_dict,
+            t=d.get('t'),
+            text=d.get('text'),
+            category=d.get('category','general'),
+            x=d.get('x'),
+            y=d.get('y'),
+            end_t=d.get('end_t'),
+            export_version=d.get('export_version'),
+        )
+        review_data=rn.load_review(DATA,pid,wid)
+        brief=rn.build_agent_brief(p,work_dict,review_data)
+    return {'ok':True,'note':note,'review':review_data,'agent_brief':brief}
+
+def review_resolve_request(pid,wid,d):
+    if not isinstance(d,dict): raise ApiError('طلب تحديث الملاحظات غير صالح')
+    note_ids=d.get('note_ids') if 'note_ids' in d else d.get('note_id')
+    resolution=d.get('resolution','')
+    reopen=bool(d.get('reopen',False))
+    status=d.get('status')
+    with LOCK:
+        p=project(pid)
+        work_dict,_=_load_work_for_review(p,wid)
+        review_data=rn.resolve_notes(DATA,pid,wid,note_ids,resolution=resolution,reopen=reopen,status=status)
+        brief=rn.build_agent_brief(p,work_dict,review_data)
+    return {'ok':True,'review':review_data,'agent_brief':brief}
+
+def review_delete_request(pid,wid,d):
+    if not isinstance(d,dict) or not d.get('note_id'): raise ApiError('حدد note_id للحذف')
+    with LOCK:
+        p=project(pid)
+        work_dict,_=_load_work_for_review(p,wid)
+        review_data=rn.delete_note(DATA,pid,wid,str(d.get('note_id')))
+        brief=rn.build_agent_brief(p,work_dict,review_data)
+    return {'ok':True,'review':review_data,'agent_brief':brief}
+
+def review_approve_request(pid,wid,d):
+    if not isinstance(d,dict): raise ApiError('طلب اعتماد العمل غير صالح')
+    approved=bool(d.get('approved',True))
+    export_version=d.get('export_version')
+    with LOCK:
+        p=project(pid)
+        work_dict,_=_load_work_for_review(p,wid)
+        review_data=rn.set_approval(DATA,pid,wid,approved=approved,export_version=export_version)
+        brief=rn.build_agent_brief(p,work_dict,review_data)
+    return {'ok':True,'review':review_data,'agent_brief':brief}
+
+def extract_style_request(d):
+    if not isinstance(d,dict): raise ApiError('طلب استخراج الستايل غير صالح')
+    name=d.get('name')
+    if not isinstance(name,str) or not name.strip():
+        raise ApiError('اكتب اسم لحزمة الستايل المستخرجة')
+    dl_info=None
+    if d.get('project_id') and (d.get('asset_id') or d.get('asset')):
+        p=project(str(d['project_id']))
+        aid=str(d.get('asset_id') or d.get('asset'))
+        asset=next((a for a in p.get('assets',[]) if a['id']==aid),None)
+        if not asset: raise ApiError('المقطع مو مربوط بهالمشروع')
+        src_path=Path(asset['path']).expanduser().resolve()
+    elif d.get('video_path'):
+        src_path=Path(str(d['video_path'])).expanduser().resolve()
+        if not src_path.is_file(): raise ApiError('ملف الفيديو المرجعي غير موجود')
+        if src_path.suffix.lower() not in VIDEO: raise ApiError('الملف المحدد ليس فيديو مدعوم')
+    elif d.get('url'):
+        dl_info=sx.download_public_reference(str(d['url']),DATA)
+        src_path=Path(dl_info['path']).resolve()
+    else:
+        raise ApiError('حدد video_path أو project_id مع asset_id أو رابط عام url')
+    pack_id=d.get('pack_id')
+    respect_brand_memory=bool(d.get('respect_brand_memory',True))
+    max_frames=max(4,min(12,int(d.get('max_sample_frames',10))))
+    pack=sx.extract_style_from_video(
+        video_path=src_path,
+        name=name.strip(),
+        data_dir=DATA,
+        pack_id=pack_id,
+        max_sample_frames=max_frames,
+        respect_brand_memory=respect_brand_memory,
+    )
+    slug=pack['id']
+    cs_path=pack.get('contact_sheet_path')
+    cs_url=f'/style-extract/{slug}/contact_sheet.png'
+    out={
+        'ok':True,
+        'pack':pack,
+        'metrics':pack.get('extracted_metrics',{}),
+        'contact_sheet_path':cs_path,
+        'contact_sheet_url':cs_url,
+    }
+    if dl_info: out['download']=dl_info
+    return out
+
+def delete_style_pack_request(pack_id):
+    if not isinstance(pack_id,str) or not pack_id.strip():
+        raise ApiError('حدد pack_id لحذفه')
+    pid_clean=pack_id.strip()
+    deleted=sp.delete_custom_style_pack(DATA,pid_clean)
+    if not deleted:
+        raise ApiError('حزمة الستايل المخصصة غير موجودة',404)
+    return {'ok':True,'deleted':True,'pack_id':pid_clean}
+
+def export_qa_request(d):
+    if not isinstance(d,dict): raise ApiError('طلب فحص جودة التصدير غير صالح')
+    base_data=DATA.resolve()
+    if d.get('mp4_path') and not (d.get('project_id') or d.get('id')):
+        target=Path(str(d['mp4_path'])).expanduser().resolve()
+        if not target.is_relative_to(base_data):
+            raise ApiError('مسار ملف التصدير يجب أن يكون داخل مجلد البيانات المحلي',403)
+        if not target.is_file():
+            raise ApiError('ملف التصدير غير موجود',404)
+        qa=eqa.inspect_export(
+            target,
+            expected_width=d.get('expected_width'),
+            expected_height=d.get('expected_height'),
+            expected_fps=d.get('expected_fps'),
+            source_sample_path=d.get('source_sample_path'),
+        )
+        qa_path=target.parent/'qa_report.json'
+        write(qa_path,qa)
+        return {'ok':True,'qa':qa,'qa_summary':_compact_qa_summary(qa),'qa_report_path':str(qa_path)}
+    pid=d.get('project_id') or d.get('id')
+    if not pid: raise ApiError('حدد project_id أو mp4_path')
+    p=project(pid)
+    req_wid=d.get('work_id')
+    req_ver=d.get('export_version') or d.get('version')
+    work_dict=None
+    if req_wid:
+        work_dict,_=_load_work_for_review(p,req_wid)
+        wid=req_wid
+    else:
+        wid=p.get('active_work_id')
+        if wid: work_dict=works.state(p)
+    exps=p.get('exports') or []
+    if req_ver:
+        exp=next((e for e in reversed(exps) if e.get('version')==req_ver and (not req_wid or e.get('work_id')==req_wid)),None)
+    elif wid:
+        exp=next((e for e in reversed(exps) if e.get('work_id')==wid),None)
+    else:
+        exp=exps[-1] if exps else None
+    if not exp: raise ApiError('لا يوجد ملف تصدير مطابق للفحص',404)
+    target=Path(exp['path']).expanduser().resolve()
+    if not target.is_relative_to(base_data):
+        raise ApiError('مسار ملف التصدير خارج مجلد البيانات المسموح',403)
+    if not target.is_file():
+        raise ApiError('ملف التصدير غير موجود على القرص',404)
+    edit_json=target.parent/'edit.json'
+    if edit_json.is_file():
+        qa_work=read(edit_json)
+    elif work_dict is not None:
+        qa_work={**work_dict,'assets':copy.deepcopy(p.get('assets',[])),'overlay_assets':copy.deepcopy(p.get('overlay_assets',[]))}
+    else:
+        qa_work=copy.deepcopy(p)
+    src_sample,src_t,exp_t=_first_clip_color_sample(p,qa_work)
+    qa=eqa.inspect_export(
+        target,
+        expected_width=exp.get('width'),
+        expected_height=exp.get('height'),
+        expected_fps=exp.get('fps'),
+        source_sample_path=src_sample,
+        source_t=src_t,
+        export_t=exp_t,
+        work=qa_work,
+    )
+    qa_path=target.parent/'qa_report.json'
+    write(qa_path,qa)
+    summary=_compact_qa_summary(qa)
+    with LOCK:
+        latest=project(pid)
+        for row in latest.get('exports',[]):
+            if row.get('version')==exp.get('version'):
+                row['qa']=summary
+                break
+        save(latest)
+    return {'ok':True,'qa':qa,'qa_summary':summary,'qa_report_path':str(qa_path),'project_id':pid,'work_id':exp.get('work_id'),'export_version':exp.get('version')}
+
+def audit_transcript_request(d):
+    if not isinstance(d,dict): raise ApiError('طلب تدقيق التفريغ غير صالح')
+    pid=d.get('project_id') or d.get('id')
+    aid=d.get('asset_id') or d.get('asset')
+    if not pid or not aid: raise ApiError('حدد project_id و asset_id')
+    p=project(pid)
+    asset=next((a for a in p.get('assets',[]) if a['id']==aid),None)
+    if not asset: raise ApiError('المقطع مو مربوط بهالمشروع')
+    rec=current_video_record(p,asset) or load_video_record(p,aid)
+    transcript=(rec or {}).get('transcript')
+    if not isinstance(transcript,dict) or not transcript:
+        raise ApiError('لا يوجد تفريغ محفوظ لهذا المقطع؛ فرّغ الصوت أولاً',404)
+    audit=eqa.audit_transcript_quality(transcript)
+    return {'ok':True,'project_id':pid,'asset_id':aid,'audit':audit}
+
+FONT_MIMES={'.ttf':'font/ttf','.otf':'font/otf','.woff2':'font/woff2','.ttc':'font/collection'}
+
 class H(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def send_json(self,obj,status=200):
@@ -592,7 +1793,8 @@ class H(BaseHTTPRequestHandler):
             if not match: return self.send_json({'error':'range'},416)
             start=int(match[1]); end=min(int(match[2]) if match[2] else end,end); status=206
             if start>end: return self.send_json({'error':'range'},416)
-        self.send_response(status); self.send_header('Content-Type',mimetypes.guess_type(p.name)[0] or 'application/octet-stream'); self.send_header('Content-Length',str(end-start+1)); self.send_header('Accept-Ranges','bytes')
+        ctype=FONT_MIMES.get(p.suffix.lower()) or mimetypes.guess_type(p.name)[0] or 'application/octet-stream'
+        self.send_response(status); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(end-start+1)); self.send_header('Accept-Ranges','bytes')
         if status==206: self.send_header('Content-Range',f'bytes {start}-{end}/{size}')
         self.end_headers()
         try:
@@ -605,13 +1807,74 @@ class H(BaseHTTPRequestHandler):
         except (BrokenPipeError,ConnectionResetError): pass
     def do_GET(self):
         try:
-            path=unquote(urlparse(self.path).path); parts=path.strip('/').split('/')
+            parsed=urlparse(self.path)
+            path=unquote(parsed.path); parts=path.strip('/').split('/')
+            q=parse_qs(parsed.query)
             if path=='/api/voicestudio':return self.send_json(vs.status())
             if path=='/api/motion-bank':return self.send_json(mb.public(DATA))
+            if path=='/api/fonts':
+                arabic_only=str(q.get('arabic_only',[''])[0]).lower() in ('1','true','yes')
+                rows=typo.list_available_fonts(arabic_only=arabic_only)
+                for row in rows:
+                    row['url']='/api/font-file?name='+quote(row['family'])
+                return self.send_json({'fonts':rows,'count':len(rows),'font_file_endpoint':'/api/font-file'})
+            if path=='/api/font-file':
+                name=str(q.get('name',[''])[0]).strip()
+                if not name: raise ValueError('حدد اسم الخط')
+                weight=q.get('weight',[None])[0]
+                style=str(q.get('style',['normal'])[0])
+                resolved=typo.resolve_font(name,weight=weight,style=style)
+                font_path=Path(resolved['path']).resolve()
+                if not font_path.is_file() or font_path.suffix.lower() not in typo.SUPPORTED_EXTENSIONS:
+                    raise ValueError('ملف الخط غير متوفر')
+                return self.file(font_path)
+            if path=='/api/style-packs':
+                pid_q=str(q.get('project',[''])[0]).strip()
+                proj_mem=_style_memory(project(pid_q)) if pid_q else None
+                packs=[]
+                for row in sp.list_style_packs(project_memory=proj_mem,data_dir=DATA):
+                    pk=sp.get_style_pack(row['id'],project_memory=proj_mem,data_dir=DATA)
+                    pk['caption_theme']=pk.get('captions',{}).get('theme')
+                    pk['depth_behind_subject']=bool(pk.get('surface',{}).get('depth_behind_subject'))
+                    if pk.get('custom') and pk.get('contact_sheet_path') and Path(pk['contact_sheet_path']).is_file():
+                        pk['contact_sheet_url']=f'/style-extract/{pk["id"]}/contact_sheet.png'
+                    packs.append(pk)
+                return self.send_json({'style_packs':packs,'packs':packs,'project_id':pid_q or None,'count':len(packs)})
+            if len(parts)==4 and parts[:2]==['api','review']:
+                return self.send_json(review_get_request(parts[2],parts[3]))
+            if len(parts)==3 and parts[0]=='style-extract' and parts[2]=='contact_sheet.png':
+                slug=parts[1]
+                if not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}',slug): raise ValueError('معرّف ستايل غير صالح')
+                base=(DATA/'.render-cache'/'style-extract').resolve()
+                target=(base/slug/'contact_sheet.png').resolve()
+                if not target.is_relative_to(base): raise ValueError('مسار غير مسموح')
+                return self.file(target)
+            if len(parts)==3 and parts[:2]==['api','search-media']:
+                query=str(q.get('q',[''])[0])
+                limit=int(q.get('limit',['30'])[0])
+                return self.send_json(search_media(parts[2],query=query,limit=limit))
+            if len(parts)==4 and parts[:2]==['api','proxy']:
+                p=project(parts[2]); a=next((x for x in p['assets'] if x['id']==parts[3]),None)
+                if not a: raise ValueError('مقطع غير معروف')
+                max_dim=max(360,min(1080,int(q.get('max_dim',['1080'])[0])))
+                proxy_path=hr.ensure_proxy(a['path'],DATA,max_dim=max_dim)
+                return self.file(proxy_path)
+            if len(parts)==4 and parts[0]=='preflight' and parts[3]=='preflight.png':
+                p=project(parts[1]); wid=parts[2]
+                if wid!='draft' and not re.fullmatch(r'[a-f0-9]{12}',wid): raise ValueError('فيديو غير معروف')
+                target=(DATA/p['id']/'works'/wid/'preflight.png').resolve()
+                if not target.is_relative_to(DATA.resolve()): raise ValueError('مسار غير مسموح')
+                return self.file(target)
+            if len(parts)==4 and parts[:2]==['api','preflight-sheet']:
+                p=project(parts[2]); wid=parts[3]
+                if wid!='draft' and not re.fullmatch(r'[a-f0-9]{12}',wid): raise ValueError('فيديو غير معروف')
+                target=(DATA/p['id']/'works'/wid/'preflight.png').resolve()
+                if not target.is_relative_to(DATA.resolve()): raise ValueError('مسار غير مسموح')
+                return self.file(target)
             if len(parts)==3 and parts[:2]==['motion-bank','previews'] and re.fullmatch(r'(0[1-9]|[1-9][0-9]|100)\.mp4',parts[2]):return self.file(ROOT/'motion-bank/previews'/parts[2])
             if len(parts)==3 and parts[:2]==['motion-bank','posters'] and re.fullmatch(r'(0[1-9]|[1-9][0-9]|100)\.jpg',parts[2]):return self.file(ROOT/'motion-bank/posters'/parts[2])
             if path=='/api/projects': return self.send_json([{'id':p['id'],'name':p['name'],'source':p['source'],'analysis_at':p['analysis_at']} for f in DATA.glob('*/project.json') for p in [read(f)]])
-            if path=='/api/health': return self.send_json({'studio_version':json.loads((ROOT/'plugin.json').read_text())['version'],'motion_bank':{'catalog':len(mb.catalog()),'native_layers':len(mb.SUPPORTED)},'codex':bool(CODEX),'ffmpeg':bool(FFMPEG),'font':FONT.exists(),'hyperframes':hf.ready(),'remotion':rm.ready(),'cutout':co.ready(),'transcription':Path(os.environ.get('SADEQ_ASR_PYTHON',str(ROOT/'.venv-asr/bin/python'))).exists()})
+            if path=='/api/health': return self.send_json({'studio_version':json.loads((ROOT/'plugin.json').read_text())['version'],'motion_bank':{'catalog':len(mb.catalog()),'native_layers':len(mb.SUPPORTED)},'codex':bool(CODEX),'ffmpeg':bool(FFMPEG),'font':FONT.exists(),'hybrid':hybrid_ready(),'hyperframes':hf.ready(),'remotion':rm.ready(),'cutout':co.ready(),'vision_cutout':vc.is_available(),'style_packs':len(sp.list_style_packs(data_dir=DATA)),'builtin_style_packs':len(sp.BUILTIN_STYLE_PACK_IDS),'review_page':True,'export_qa':True,'style_extractor':True,'fonts':len(typo.discover_fonts()),'transcription':Path(os.environ.get('SADEQ_ASR_PYTHON',str(ROOT/'.venv-asr/bin/python'))).exists()})
             if len(parts)==4 and parts[:2]==['api','timeline-media']:
                 p=project(parts[2]);q=parse_qs(urlparse(self.path).query);kind=q.get('kind',['video'])[0]
                 if kind not in ['video','voice']:raise ValueError('نوع معاينة غير صالح')
@@ -635,13 +1898,15 @@ class H(BaseHTTPRequestHandler):
                 p=project(parts[2]); return self.send_json({'revision':pm.memory(p)['revision'],'warnings':p.get('memory_document_warnings',[]),'files':[{'name':name,'text':(DATA/p['id']/name).read_text()} for name in md.FILES if (DATA/p['id']/name).exists()]})
             if len(parts)==3 and parts[0]=='memory-file' and parts[2] in md.FILES:
                 p=project(parts[1]); return self.file(DATA/p['id']/parts[2])
+            if len(parts)==3 and parts[:2]==['api','status']:
+                return self.send_json(project_status(parts[2]))
             if len(parts)==3 and parts[:2]==['api','project']:
                 p=public_project(project(parts[2]))
                 return self.send_json({'project':p,'edit_fingerprint':p['edit_fingerprint'],'job':JOBS.get(parts[2],{}),'cohorts':iq.comparison(p.get('results',[]),p.get('market'))})
             if len(parts)==4 and parts[:2]==['api','video']:
                 p=project(parts[2]); a=next((a for a in p['assets'] if a['id']==parts[3]),None)
                 if not a: raise ValueError('فيديو غير معروف')
-                r=p.get('video_analyses',{}).get(a['id'])
+                r=load_video_record(p,a['id'])
                 stale=bool(r and not vl.current_record(p,a))
                 return self.send_json({'record':r,'stale':stale,'source_fingerprint':vl.fingerprint(a),'speech_picks':se.picks(r.get('transcript')) if r and not stale else se.picks(None)})
             if len(parts)==4 and parts[0]=='transcript':
@@ -667,18 +1932,50 @@ class H(BaseHTTPRequestHandler):
                 return self.file(Path(ev['image']))
             if path=='/font.ttf': return self.file(FONT)
             if path=='/font-alexandria.ttf': return self.file(typo.FONTS['Alexandria'])
-            if path in ['/','/index.html','/app.js','/style.css','/logo.png','/motion.js','/motion.css','/layers.js','/layers_ui.js','/layer_geometry.js','/editor_history.js','/timeline_tools.js','/captions_ui.js','/timeline_geometry.js','/timeline_ui.js','/bank_motion.js','/motion_bank_ui.js','/motion_bank.css','/studio_ui.js','/studio_ui.css']: return self.file(ROOT/('index.html' if path=='/' else path[1:]))
+            if path in ('/review','/review/') or (len(parts)==3 and parts[0]=='review' and re.fullmatch(r'[A-Za-z0-9_-]{1,64}',parts[1]) and re.fullmatch(r'[A-Za-z0-9_-]{1,64}',parts[2])):
+                return self.file(ROOT/'review.html')
+            if path in ['/','/index.html','/app.js','/style.css','/logo.png','/motion.js','/motion.css','/layers.js','/layers_ui.js','/layer_geometry.js','/editor_history.js','/timeline_tools.js','/captions_ui.js','/timeline_geometry.js','/timeline_ui.js','/bank_motion.js','/motion_bank_ui.js','/motion_bank.css','/studio_ui.js','/studio_ui.css','/review.html','/review.js','/review.css']: return self.file(ROOT/('index.html' if path=='/' else path[1:]))
             return self.send_json({'error':'غير موجود'},404)
+        except ApiError as e: self.send_json(e.payload,e.status)
+        except Exception as e: self.send_json({'error':str(e)},400)
+    def _check_csrf(self):
+        origin=self.headers.get('Origin'); host=self.headers.get('Host')
+        if host not in ['127.0.0.1:'+str(self.server.server_port),'localhost:'+str(self.server.server_port)] or (origin and origin not in ['http://'+host]):
+            return None
+        return host
+    def do_DELETE(self):
+        try:
+            if not self._check_csrf(): return self.send_json({'error':'origin'},403)
+            path=unquote(urlparse(self.path).path); parts=path.strip('/').split('/')
+            if len(parts)==3 and parts[:2]==['api','style-packs']:
+                return self.send_json(delete_style_pack_request(parts[2]))
+            return self.send_json({'error':'غير موجود'},404)
+        except ApiError as e: self.send_json(e.payload,e.status)
         except Exception as e: self.send_json({'error':str(e)},400)
     def do_POST(self):
         try:
             # Only this loopback app can initiate changes. JSON requests require same origin.
-            origin=self.headers.get('Origin'); host=self.headers.get('Host')
-            if host not in ['127.0.0.1:'+str(self.server.server_port),'localhost:'+str(self.server.server_port)] or (origin and origin not in ['http://'+host]): return self.send_json({'error':'origin'},403)
+            host=self._check_csrf()
+            if not host: return self.send_json({'error':'origin'},403)
             if 'application/json' not in self.headers.get('Content-Type',''): return self.send_json({'error':'JSON required'},415)
-            size=int(self.headers.get('Content-Length',0)); path=urlparse(self.path).path
+            size=int(self.headers.get('Content-Length',0)); path=unquote(urlparse(self.path).path); parts=path.strip('/').split('/')
             if size<0 or size>(max(vo.MAX_BYTES,ly.MAX_BYTES)*4//3+65536 if path in ['/api/voiceover-import','/api/layer-import'] else 1024*1024): raise ValueError('الطلب كبير')
             d=json.loads(self.rfile.read(size))
+            if len(parts)==5 and parts[:2]==['api','review']:
+                rpid,rwid,raction=parts[2],parts[3],parts[4]
+                if raction=='note': return self.send_json(review_note_request(rpid,rwid,d))
+                if raction=='resolve': return self.send_json(review_resolve_request(rpid,rwid,d))
+                if raction=='delete': return self.send_json(review_delete_request(rpid,rwid,d))
+                if raction=='approve': return self.send_json(review_approve_request(rpid,rwid,d))
+                return self.send_json({'error':'غير موجود'},404)
+            if path=='/api/extract-style':
+                return self.send_json(extract_style_request(d))
+            if path=='/api/style-packs/delete':
+                return self.send_json(delete_style_pack_request(d.get('pack_id') or d.get('id')))
+            if path=='/api/export-qa':
+                return self.send_json(export_qa_request(d))
+            if path=='/api/audit-transcript':
+                return self.send_json(audit_transcript_request(d))
             if path=='/api/motion-bank':
                 with LOCK:
                     if d.get('action')=='plan':
@@ -690,6 +1987,14 @@ class H(BaseHTTPRequestHandler):
             if path=='/api/agent-plan':
                 result=accept_agent_plan(d); result['editor_url']='http://'+host+'/?project='+result['project_id']+'&work='+result['work_id']
                 return self.send_json(result)
+            if path=='/api/compile-spec':
+                return self.send_json(compile_spec_request(d,host))
+            if path=='/api/patch-beat':
+                return self.send_json(patch_beat_request(d,host))
+            if path=='/api/preflight-sheet':
+                return self.send_json(preflight_sheet_request(d))
+            if path=='/api/vision-matte':
+                return self.send_json(vision_matte_request(d))
             if path=='/api/pick':
                 script='POSIX path of (choose '+('folder' if d.get('folder') else 'file')+' with prompt "اختار معلومات المشروع")'
                 r=subprocess.run(['osascript','-e',script],capture_output=True,text=True,timeout=120)
@@ -703,7 +2008,7 @@ class H(BaseHTTPRequestHandler):
                     clip=next((c for c in p['timeline'] if c['id']==d.get('clip_id')),None)
                     if not clip:raise ValueError('اختار مقطع من تايم لاين هالفيديو')
                     if path=='/api/transcribe':return self.send_json(run_job(pid,'transcribe',lambda j:transcribe_only(pid,clip['asset'],j)))
-                    asset=next(a for a in p['assets'] if a['id']==clip['asset']);record=vl.current_record(p,asset)
+                    asset=next(a for a in p['assets'] if a['id']==clip['asset']);record=current_video_record(p,asset)
                     return self.send_json({'layers':ly.validate(p,cp.from_transcript(p,clip,record,d.get('mode','words'))),'automatic':True,'note':'توقيت التفريغ آلي يحتاج مراجعة؛ المسودة ما تغيّرت بعد'})
             if path=='/api/video-link':
                 with LOCK:
@@ -743,31 +2048,58 @@ class H(BaseHTTPRequestHandler):
                 ids=d.get('assets',[]); all_videos=bool(d.get('all',False)); vl.targets(p,ids,all_videos)
                 return self.send_json(run_job(pid,'analyze',lambda j:analyze(pid,j,ids,all_videos)))
             if path=='/api/draft': return self.send_json(run_job(pid,'draft',lambda j:draft(pid,str(d.get('request',''))[:2000],j,d.get('assets',[]))))
+            if path=='/api/exports-retire':
+                with LOCK:
+                    p=project(pid)
+                    if JOBS.get(pid,{}).get('running'):raise ValueError('انتظر عملية التصدير الحالية')
+                    if d.get('base_fingerprint')!=edit_fingerprint(p):raise ValueError('المسودة تغيّرت؛ حدّثها')
+                    import export_trash
+                    result=export_trash.retire(p,DATA,d.get('versions'));save(p)
+                    return self.send_json(result)
             if path=='/api/export':
                 with LOCK:
                     p=project(pid)
                     if p.get('active_work_id') and 'work_id' not in d:raise ValueError('حدد الفيديو المطلوب للتصدير؛ حدّث الواجهة إذا مفتوحة من النسخة القديمة')
                     if 'work_id' in d and d['work_id']!=p.get('active_work_id'):raise ValueError('الفيديو المفتوح تغيّر؛ حدده من جديد قبل التصدير')
-                    return self.send_json(run_job(pid,'export',lambda j:export(pid,j)))
+                    req_renderer=d.get('renderer')
+                    if req_renderer is not None and not rs.is_valid_renderer(req_renderer):
+                        raise ValueError('محرك غير معروف')
+                    req_exp=None
+                    if isinstance(d.get('export_settings'),dict) or 'resolution' in d or 'fps' in d:
+                        base_exp=dict(p.get('export_settings') or {'resolution':'1080','fps':30})
+                        if isinstance(d.get('export_settings'),dict): base_exp.update(d['export_settings'])
+                        if 'resolution' in d: base_exp['resolution']=d['resolution']
+                        if 'fps' in d: base_exp['fps']=d['fps']
+                        req_exp=rs.settings({**p,'renderer':req_renderer or p.get('renderer','basic')},base_exp)
+                    elif req_renderer is not None:
+                        rs.settings({**p,'renderer':req_renderer})
+                    return self.send_json(run_job(pid,'export',lambda j:export(pid,j,renderer=req_renderer,export_settings=req_exp)))
             if path=='/api/create-video':
                 with LOCK:
-                    p=project(pid);spec=creation.prepare(p,d)
+                    p=project(pid)
+                    if JOBS.get(pid,{}).get('running'):raise ValueError('الإيجنت أو التصدير بعده يشتغل بهالمشروع')
+                    spec=creation.prepare(p,d)
                     return self.send_json(run_job(pid,'create',lambda j:creation.run(pid,spec,j)))
             if path=='/api/produce':
-                if not hf.ready(): raise ValueError('محرك الفيديو يحتاج إعداد Hyperframes')
-                return self.send_json(run_job(pid,'produce',lambda j:produce(pid,str(d.get('request',''))[:2000],j,d.get('assets',[]))))
+                req_renderer=d.get('renderer')
+                eff_p={**p,'renderer':req_renderer} if req_renderer else p
+                select_production_engine(eff_p)
+                return self.send_json(run_job(pid,'produce',lambda j:produce(pid,str(d.get('request',''))[:2000],j,d.get('assets',[]),renderer=req_renderer)))
             if path=='/api/memory': return self.send_json(run_job(pid,'memory',lambda j:learn_memory(pid,j)))
             if path=='/api/review': return self.send_json(run_job(pid,'review',lambda j:review_video(pid,j)))
             with LOCK:
                 if JOBS.get(pid,{}).get('running'): raise ValueError('انتظر العملية الحالية قبل الحفظ')
-                p=project(pid); history(p)
+                p=project(pid)
                 if path in ['/api/work-open','/api/work-new'] and 'base_fingerprint' in d and d['base_fingerprint']!=edit_fingerprint(p):raise ValueError('المسودة الحالية تغيّرت؛ حدّثها قبل تبديل الفيديو')
+                if path in SNAPSHOT_MUTATIONS: history(p)
                 if path=='/api/work-open':
                     candidate=copy.deepcopy(p);works.open_work(candidate,DATA/pid,d['work_id'])
                     validate_timeline(candidate,candidate['timeline']);candidate['voiceover']=vo.settings(candidate);candidate['typography']=typo.settings(candidate.get('typography'))
                     p=candidate
                 elif path=='/api/work-new':
+                    works.checkpoint(p,DATA/pid)
                     p['timeline']=[];p['layers']=[];p['draft_reason']='';p['draft_origin']='manual'
+                    for k,v in works.V2_DEFAULTS.items(): p[k]=copy.deepcopy(v)
                     v=vo.settings(p);v.update(enabled=False,asset=None,trimStart=0,trimEnd=0);p['voiceover']=v
                     works.begin(p,DATA/pid,d.get('title') or 'فيديو جديد')
                 elif path=='/api/save':
@@ -778,10 +2110,10 @@ class H(BaseHTTPRequestHandler):
                         if not value or len(value)>100:raise ValueError('اكتب اسم فيديو لحد 100 حرف')
                         if p.get('active_work_id'):works.find(p,p['active_work_id'])['title']=value
                     renderer=d.get('renderer',p.get('renderer','basic'))
-                    if renderer not in ['basic','hyperframes','remotion']: raise ValueError('محرك غير معروف')
+                    if not rs.is_valid_renderer(renderer): raise ValueError('محرك غير معروف')
                     if renderer=='basic' and any('textStart' in c or 'textEnd' in c for c in d['timeline']): raise ValueError('توقيت طبقة النص يحتاج محرك 1080')
-                    overlay=ly.validate(p,d.get('layers',p.get('layers',[])))
-                    if renderer=='basic' and overlay:raise ValueError('طبقات النص والصور تحتاج Remotion أو Hyperframes')
+                    overlay=_validate_layers_for_renderer(p,d.get('layers',p.get('layers',[])),renderer)
+                    if renderer=='basic' and overlay:raise ValueError('طبقات النص والصور تحتاج Hybrid أو Remotion أو Hyperframes')
                     p['layers']=overlay
                     p['renderer']=renderer
                     p['export_settings']=rs.settings(p,d.get('export_settings',p.get('export_settings',{})))
@@ -794,8 +2126,18 @@ class H(BaseHTTPRequestHandler):
                     if not isinstance(colors,list) or len(colors)!=2 or any(not isinstance(c,str) or not re.fullmatch(r'#[a-fA-F0-9]{6}',c) for c in colors): raise ValueError('ألوان الهوية غير صالحة')
                     p['profile']['colors']=colors
                     p['typography']=typo.settings(d.get('typography',p.get('typography')))
-                    if p['typography']!={'font':'Hacen Beirut','style':'classic'} and renderer not in ['hyperframes','remotion']: raise ValueError('اختيار الخط وستايل الأكاديمية يحتاج محرك 1080')
+                    if p['typography']!={'font':'Hacen Beirut','style':'classic'} and renderer not in rs.PRODUCTION_RENDERERS: raise ValueError('اختيار الخط وستايل الأكاديمية يحتاج محرك 1080')
                     p['voiceover']=vo.settings(p,d.get('voiceover',p.get('voiceover',{})))
+                    if 'style_pack' in d: p['style_pack']=copy.deepcopy(d['style_pack'])
+                    if 'caption_track' in d:
+                        p['caption_track']=tv2.validate_caption_track(d['caption_track'])[0] if d['caption_track'] is not None else None
+                    if 'v2_clips' in d:
+                        v2=d['v2_clips']
+                        if v2 is not None and not isinstance(v2,list): raise ValueError('مقاطع المسار الثاني غير صالحة')
+                        p['v2_clips']=copy.deepcopy(v2 or [])
+                    if 'audio_tracks' in d: p['audio_tracks']=copy.deepcopy(d['audio_tracks'])
+                    if 'film_finish' in d: p['film_finish']=copy.deepcopy(d['film_finish'])
+                    if 'edit_spec' in d: p['edit_spec']=copy.deepcopy(d['edit_spec'])
                     # Timeline saves never change project knowledge; use memory-save.
                 elif path=='/api/memory-save':
                     if d.get('memory_revision',pm.memory(p)['revision'])!=pm.memory(p)['revision']: raise ValueError('ذاكرة المشروع تغيّرت؛ أعد فتحها قبل الحفظ حتى ما نمسح التعديل الجديد')
@@ -821,8 +2163,6 @@ class H(BaseHTTPRequestHandler):
                         candidate=copy.deepcopy(p);works.undo(candidate,DATA/pid,valid_undo);p=candidate
                         save(p);return self.send_json(public_project(p))
                     versions=sorted((DATA/pid/'versions').glob('*.json'))
-                    # Remove the snapshot just made; restore the preceding snapshot.
-                    versions[-1].unlink(); versions=versions[:-1]
                     if not versions: raise ValueError('ماكو تعديل سابق')
                     retained={k:p.get(k) for k in ['results','reviews','video_analyses','project_memory','memory_documents','approved_reference_ids','knowledge_documents','last_analysis','analysis_at','profile','voiceover_assets','overlay_assets'] if k in p}; p=read(versions[-1]); old_colors=p['profile']['colors']; p.update(retained); p['profile']['colors']=old_colors; versions[-1].unlink()
                 elif path=='/api/asset':
@@ -839,6 +2179,7 @@ class H(BaseHTTPRequestHandler):
                     p['assets']=list(found.values())
                 else: return self.send_json({'error':'غير موجود'},404)
                 p['updated']=time.time(); save(p); return self.send_json(public_project(p))
+        except ApiError as e: self.send_json(e.payload,e.status)
         except Exception as e: self.send_json({'error':str(e)},400)
 if __name__=='__main__':
     ap=argparse.ArgumentParser(); ap.add_argument('--port',type=int,default=8794); args=ap.parse_args()

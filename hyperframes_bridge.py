@@ -40,12 +40,12 @@ def compile_project(p, out, probe, command, font, job=None):
     shutil.copy2(ROOT/'motion.js',folder/'motion.js')
     for i,c in enumerate(p['timeline']):
         a=assets[c['asset']]; meta=probe(Path(a['path'])); duration=c['end']-c['start']
-        if meta['hdr']: raise ValueError('المقطع HDR؛ يحتاج تحويل Apple إلى SDR حتى نحافظ على ألوانه')
         # Freeze only requested ranges. Originals remain untouched. Zero gain is explicit.
         cmd=['ffmpeg','-v','error','-ss',str(c['start']),'-i',a['path'],'-t',str(duration),
              '-vf',rr.clip_filter(meta,w,h,fps),
-             '-map','0:v:0','-map','0:a:0?','-c:v','libx264','-preset','fast','-crf','18','-pix_fmt','yuv420p',
-             '-c:a','aac','-ar','48000','-ac','2','-movflags','+faststart','-y',str(folder/f'clip-{i}.mp4')]
+             '-map','0:v:0','-map','0:a:0?','-c:v','libx264','-preset','fast','-crf','18','-pix_fmt','yuv420p']
+        if meta.get('hdr'):cmd+=['-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709']
+        cmd+=['-c:a','aac','-ar','48000','-ac','2','-movflags','+faststart','-y',str(folder/f'clip-{i}.mp4')]
         job['message']=f'أجهّز المقاطع: {i+1} / {len(p["timeline"])}'
         rr.cached_clip(a['path'],folder/f'clip-{i}.mp4',cmd,command,max(180,int(duration*15)),out.parent.parent/'.render-cache/hyperframes',job)
         audio=meta['audio'] and not c.get('mute',False)
@@ -74,11 +74,11 @@ for(const c of CAPTIONS){
 }
 window.__timelines={sadeq:tl};'''.replace('DURATION',str(total)).replace('CAPTIONS',json.dumps(timings))
     css=f'''@font-face{{font-family:Brand;src:url(brand.ttf)}}*{{box-sizing:border-box}}html,body{{margin:0;background:black}}#stage{{position:relative;width:{w}px;height:{h}px;overflow:hidden}}.footage{{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:0}}.caption{{position:absolute;left:7%;right:12%;font:{size}px/1.45 Brand;direction:rtl;text-align:center;white-space:pre-wrap;overflow-wrap:anywhere;text-shadow:0 2px 8px #000,0 0 3px #000;color:{light};--motion-accent:{accent};opacity:0;z-index:1}}.caption[data-motion="paper"]{{color:#211d19}}'''
+    scale=min(w,h)/1080
     if academy:
         css+="@font-face{font-family:Brand;src:url(brand.ttf);font-weight:100 900}"
         dark=min(colors,key=lum) if colors else '#2B0710'
-        css+=f""".caption{{left:8%;right:12%;font-size:68px;font-weight:750;line-height:1.35;color:#fff;text-shadow:0 3px 12px #000,0 0 5px #000;--brand-dark:{dark}}}.caption:after{{content:'';display:block;width:84px;height:8px;border-radius:4px;background:var(--brand-dark);box-shadow:0 0 0 1px #ffffff80;margin:12px auto 0}}.caption.academy-hook{{font-size:88px;font-weight:850;line-height:1.4}}.academy-hook:after{{display:none}}.academy-tag{{display:table;margin:0 auto 16px;padding:4px 18px;background:var(--brand-dark);color:#fff;border:1px solid #ffffff60;border-radius:8px;font-size:26px;font-weight:600;text-shadow:none}}.hook-accent{{display:inline-block;background:var(--brand-dark);padding:0 18px 10px;border-radius:12px;border-bottom:5px solid {light};text-shadow:none}}"""
-    scale=min(w,h)/1080
+        css+=f""".caption{{left:8%;right:12%;font-size:{68*scale}px;font-weight:750;line-height:1.35;color:#fff;text-shadow:0 3px 12px #000,0 0 5px #000;--brand-dark:{dark}}}.caption:after{{content:'';display:block;width:{84*scale}px;height:{8*scale}px;border-radius:{4*scale}px;background:var(--brand-dark);box-shadow:0 0 0 1px #ffffff80;margin:{12*scale}px auto 0}}.caption.academy-hook{{font-size:{88*scale}px;font-weight:850;line-height:1.4}}.academy-hook:after{{display:none}}.academy-tag{{display:table;margin:0 auto {16*scale}px;padding:{4*scale}px {18*scale}px;background:var(--brand-dark);color:#fff;border:1px solid #ffffff60;border-radius:{8*scale}px;font-size:{26*scale}px;font-weight:600;text-shadow:none}}.hook-accent{{display:inline-block;background:var(--brand-dark);padding:0 {18*scale}px {10*scale}px;border-radius:{12*scale}px;border-bottom:{5*scale}px solid {light};text-shadow:none}}"""
     css+=f'.caption{{font-size:{(68 if academy else 78)*scale}px}}.caption.academy-hook{{font-size:{88*scale}px}}.academy-tag{{font-size:{26*scale}px}}'
     overlay_layers=ly.freeze(p,folder)
     shutil.copy2(ROOT/'layers.js',folder/'layers.js')
@@ -87,8 +87,8 @@ window.__timelines={sadeq:tl};'''.replace('DURATION',str(total)).replace('CAPTIO
     for i,l in enumerate(overlay_layers):
         content=html.escape(l['text']) if l['type']=='text' else '<img src="'+l['src']+'" style="width:100%;display:block">'
         layer_html.append(f'<div id="layer-{i}" data-start="{l["start"]}" data-duration="{l["end"]-l["start"]}" data-track-index="{i+2}" style="position:absolute;opacity:0;z-index:{i+10}">{content}</div>')
-    css+='@font-face{font-family:LayerHacen;src:url(layer-hacen.ttf)}@font-face{font-family:LayerAlexandria;src:url(layer-alexandria.ttf)}'
-    script+='\nfor(const [i,l] of '+json.dumps(overlay_layers,ensure_ascii=True).replace('<',r'\u003c')+'.entries()){const el=document.getElementById("layer-"+i),clock={time:0};const paint=()=>{Object.assign(el.style,StudioLayers.style(l,clock.time,'+str(w)+'));if(l.type==="text")StudioBank.paintText(el,l,clock.time);};paint();tl.fromTo(clock,{time:0},{time:'+str(total)+',duration:'+str(total)+',ease:"none",immediateRender:false,onUpdate:paint},0);}'
+    css+='@font-face{font-family:LayerHacen;src:url(layer-hacen.ttf)}@font-face{font-family:LayerAlexandria;src:url(layer-alexandria.ttf);font-weight:100 900}'
+    script+='\nfor(const [i,l] of '+json.dumps(overlay_layers,ensure_ascii=True).replace('<',r'\u003c')+'.entries()){const el=document.getElementById("layer-"+i),clock={time:0};const paint=()=>{Object.assign(el.style,StudioLayers.style(l,clock.time,'+str(w)+','+str(h)+'));if(l.type==="text")StudioBank.paintText(el,l,clock.time);};paint();tl.fromTo(clock,{time:0},{time:'+str(total)+',duration:'+str(total)+',ease:"none",immediateRender:false,onUpdate:paint},0);}'
     composition=f'<!doctype html><html lang="ar"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'self\' data: blob:; script-src \'self\' \'unsafe-inline\'; style-src \'self\' \'unsafe-inline\'"><link rel="stylesheet" href="motion.css"><style>{css}</style></head><body><div id="stage" data-composition-id="sadeq" data-start="0" data-duration="{total}" data-width="{w}" data-height="{h}" data-fps="{fps}">'+''.join(videos+captions+layer_html)+f'</div><script src="motion.js"></script><script src="bank_motion.js"></script><script src="layers.js"></script><script src="gsap.js"></script><script>{script}</script></body></html>'
     (folder/'index.html').write_text(composition)
     (folder/'manifest.json').write_text(json.dumps({'engine':'hyperframes','version':VERSION,'width':w,'height':h,'fps':fps,'duration':total,'memory_revision':p.get('draft_memory_revision'),'approved_reference_ids':p.get('approved_reference_ids',[]),'source_clips':p['timeline']},ensure_ascii=False,indent=2))

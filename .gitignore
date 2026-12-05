@@ -24,10 +24,19 @@ export-frame.jpg
 *.zip
 *.bundle
 
-# Downloaded local segmentation models
+# Downloaded local segmentation models and render caches
 models/
 *.tflite
 .cache-cutout/
+.render-cache/
+vision_cutout
+*.dSYM/
+
+# Local build, verification, QA, and review artifacts
+BUILD-INFO.json
+VERIFICATION.json
+qa_report.json
+review_notes.json
 
 # Licensed catalog demonstration assets (never user footage)
 !motion-bank/previews/*.mp4

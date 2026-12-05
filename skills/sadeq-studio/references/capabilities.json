@@ -1,9 +1,101 @@
 {
-  "version": 4,
+  "version": 6,
+  "studio_version": "0.21.0",
   "implemented": {
-    "analysis": "chronological sampled stills + full-audio local ASR; cached source fingerprints",
-    "memory": "per-project PROJECT.md/STYLE.md/LEARNINGS.md + typed JSON and user overrides",
-    "timeline": "independent works; sequential source trims; independent timed text/image/icon layers plus legacy clip captions",
+    "analysis": "chronological sampled stills + full-audio local ASR + Silero VAD pause-safe chunking + commercial-safe Apache-2.0 CTC word alignment (wav2vec2-large-xlsr-53-arabic / wav2vec2-base-960h; MMS/CC-BY-NC blocked) + local prosody emphasis/pause extraction + Whisper hallucination & timing audit (audit_transcript) + rotation-aware visual anchors & face/chest safe zones",
+    "memory": "per-project PROJECT.md/STYLE.md/LEARNINGS.md + typed JSON + user overrides + strict per-project brand palette precedence (zero cross-brand bleed); decoupled data_dir precedence (SADEQ_DATA_DIR -> runtime.json['data_dir'] -> runtime.json['runtime_root']/data -> ROOT/data)",
+    "mcp_server": {
+      "entrypoint": "python3 mcp_server.py",
+      "transport": "JSON-RPC 2.0 over stdin/stdout (pure Python stdlib)",
+      "loopback_only": true,
+      "default_url": "http://127.0.0.1:8794",
+      "tools": [
+        "list_projects",
+        "search_media",
+        "get_work_context",
+        "list_style_packs",
+        "list_fonts",
+        "validate_spec",
+        "compile_edit_spec",
+        "patch_beat",
+        "render_preflight_sheet",
+        "generate_vision_matte",
+        "export_work",
+        "export_otio",
+        "get_review_notes",
+        "resolve_review_notes",
+        "extract_style_pack",
+        "qa_check_export",
+        "audit_transcript"
+      ]
+    },
+    "review_loop": {
+      "page_route": "/review/<project_id>/<work_id>",
+      "storage": "<SADEQ_DATA_DIR>/<project_id>/works/<work_id>/review_notes.json (atomic temp+fsync+os.replace)",
+      "features": [
+        "version switcher + synchronized side-by-side Before/After compare mode",
+        "click-on-video (x%, y%) spatial target pins",
+        "frame-accurate stepping & 6 Arabic categories (caption, card, audio, cut, color, general)",
+        "auto-resolved active clip/source_t/caption/beat/layer/sfx context",
+        "structured Iraqi Arabic agent_brief + local approve & direct MP4 download"
+      ],
+      "mcp_tools": [
+        "get_review_notes",
+        "resolve_review_notes"
+      ]
+    },
+    "style_system": {
+      "edit_spec_version": "sadeq.edit_spec.v1",
+      "timeline_schema_version": "sadeq.timeline.v2",
+      "style_packs": [
+        "studio-wall-depth",
+        "editorial-spotlight",
+        "podcast-rhythm",
+        "glass-clarity",
+        "lounge-prestige",
+        "tactile-story",
+        "hairline-editorial",
+        "documentary-depth",
+        "device-showcase"
+      ],
+      "custom_style_packs": {
+        "storage": "<SADEQ_DATA_DIR>/style-packs/<pack_id>.json",
+        "extractor": "extract_style_pack / POST /api/extract-style (read-only local video, project asset, or public unauthenticated URL; scdet cuts, color mood/palette, motion energy, labeled contact_sheet.png; respect_brand_memory=true default)"
+      },
+      "macros": [
+        "depth_hook_title",
+        "camera_punch_in",
+        "glass_stat_card",
+        "editorial_callout",
+        "hairline_frame",
+        "device_mockup",
+        "rtl_checklist",
+        "lower_third",
+        "stack_tags",
+        "paper_quote",
+        "glass_arch",
+        "pip_mode",
+        "music",
+        "voiceover"
+      ],
+      "deterministic_compile": "<50ms pure Python, 4 conflict tokens enforced, locked:true layers preserved, surgical patch_beat, supports custom packs via data_dir"
+    },
+    "export_qa": {
+      "module": "export_qa.py",
+      "mcp_tools": [
+        "qa_check_export",
+        "audit_transcript"
+      ],
+      "checks": [
+        "stream_metadata (H.264/HEVC, AAC, dims/fps, yuv420p, BT.709 color tags, ISO BMFF moov-before-mdat faststart)",
+        "black_frames (blackdetect)",
+        "frozen_frames (freezedetect with intentional still-clip exemptions)",
+        "audio_loudness (ebur128 LUFS, true-peak clipping, silencedetect)",
+        "color_fidelity (central-crop RGB24 delta against source)"
+      ],
+      "transcript_audit": "flags Arabic/English Whisper boilerplate hallucinations, 2-5 word >=3x repetition loops, collapsed/invalid timestamps, >9 wps bursts, and high needs_review ratios without fabricating speech"
+    },
+    "timeline": "independent works; Timeline v2 with V1 A-roll (camera, transitions, speed, color, J/L cuts), V2 B-roll/PiP, decoupled caption_track (chest safe zone y=56..70%, x<85%, One Loud Word, whole-word RTL, isolation:isolate, <bdi dir=\"ltr\">), 11 original structured cards (including hairlineFrame & 3D-tilted CSS deviceMockup) + Smart Arabic Kashida headGap on depthTitle + text/image/icon layers, multi-track audio bus (voiceover, sidechain-ducked music, restrained procedural + velocity-driven autoVelocitySfx SFX, -14 LUFS), and post-composite film_finish",
     "text": [
       "plain",
       "kinetic",
@@ -12,10 +104,7 @@
       "pop",
       "blur"
     ],
-    "fonts": [
-      "Hacen Beirut",
-      "Alexandria"
-    ],
+    "fonts": "dynamic local SFNT font registry (typography.py / GET /api/fonts) across SADEQ_FONT_DIR, ~/Library/Fonts, /Library/Fonts, /System/Library/Fonts with variable and multi-weight @font-face support",
     "typography_styles": [
       "classic",
       "academy"
@@ -25,34 +114,77 @@
       "16:9"
     ],
     "renderers": [
+      "hybrid",
       "remotion",
       "hyperframes",
       "basic"
     ],
+    "hybrid_renderer": {
+      "video_plane": "FFmpeg 8.1 VideoToolbox hardware encode/decode, rotation-safe, HDR->SDR tonemap+colorspace, Apple Metal coreimage sub-pixel camera punch/push/handheld drift, xfade/lightLeak/rackFocus/whip transitions, progressive 3-plane rackFocus depth blur (behind_subject/subject/foreground), V2 cutaway/PiP, animated frosted glass (1/4-res blur + gray mask alphamerge), 3-plane behind-subject Vision depth pass with border decontamination, post-composite 35mm grain/halation/vignette",
+      "audio_plane": "J/L cuts with 15ms click-free fades, voiceover, sidechaincompress ducked music, procedural + velocity-driven autoVelocitySfx WAV SFX (-24..-17 dBFS, +/-4% pitch jitter), EBU R128 -14 LUFS loudnorm",
+      "overlay_plane": "single warm headless Chromium Arabic RTL sprite baker (Blink+HarfBuzz+ICU) with Smart Arabic Kashida headGap, hairlineFrame, 3D-tilted CSS deviceMockup + Disney timing curves, analytical damped springs, anticipation, volume-preserving squash/stretch, follow-through, arcs, budgeted stagger, asymmetric ExpoOut/ExpoIn + 180-deg shutter directional motion blur + dirty-box RGBA pipe",
+      "preflight_sheet": "<2s labeled PNG contact sheet via render_preflight_sheet / POST /api/preflight-sheet"
+    },
+    "vision_cutout": "native macOS Apple Vision (vision_cutout.swift / vision_cutout.py) 1080p/4K60 grayscale alpha matte with foreground-preserving border decontamination (--decontaminate) + VNDetectFaceRectanglesRequest detect_head_box for Smart Arabic Kashida headGap behind-subject depth typography, cached under <data_dir>/.render-cache/vision-mattes/",
     "selfie_background": [
       "blur",
       "solid color"
     ],
+    "otio_export": {
+      "status": "connected",
+      "format": "OpenTimelineIO (.otio, OTIO_SCHEMA: Timeline.1)",
+      "tracks": [
+        "V1 - A-Roll",
+        "V2 - B-Roll & PiP",
+        "A1 - Source Speech (J/L cuts)",
+        "A2 - Voiceover",
+        "A3 - Music Bed",
+        "A4 - SFX"
+      ],
+      "markers": "caption_track phrases, edit_spec beat macros, and layers",
+      "output_scope": "strictly under <SADEQ_DATA_DIR>/<project_id>/exports/ (source media read-only)",
+      "davinci_handoff": "manual File -> Import -> Timeline in DaVinci Resolve (no live scripting bridge)"
+    },
     "voiceover": "local VoiceStudio HTTP generation with installed VoxCPM2-8bit, saved voice profiles, guarded independent-work attachment, audio audition/import and local track controls",
     "layers": {
       "types": [
         "text",
         "image",
-        "icon"
+        "icon",
+        "calloutFrame",
+        "hairlineFrame",
+        "deviceMockup",
+        "glassStat",
+        "rtlChecklist",
+        "lowerThird",
+        "stackTag",
+        "progressBar",
+        "depthTitle",
+        "glassArch",
+        "paperQuote"
       ],
       "text_controls": [
         "font",
+        "fontWeight",
         "color",
+        "accentColor",
         "size",
-        "copy"
+        "copy",
+        "stroke",
+        "shadow",
+        "glass"
       ],
       "common_controls": [
         "global timing",
         "x/y",
-        "width",
+        "width/height",
         "opacity",
         "rotation",
         "motion",
+        "spring",
+        "directionalBlur",
+        "zPlane",
+        "locked",
         "enabled",
         "stacking order",
         "enter/exit duration",
@@ -80,20 +212,22 @@
         2160
       ],
       "engines": [
+        "hybrid",
         "remotion",
         "hyperframes"
       ]
     },
-    "captions": "editable word/phrase layers, local ASR source-to-global timing proposals, manual approximate phrase-to-word splitting, per-layer interval split/delete/search",
+    "captions": "decoupled caption_track (5 themes, One Loud Word, chest safe zone y=56..70%, whole-word RTL, <bdi dir=\"ltr\">) grounded in local commercial-safe Apache-2.0 aligned transcripts, plus legacy editable word/phrase layers",
     "manual_video": "single local file import; full-duration editable source clip; no creative agent",
     "motion_bank": {
       "catalog": 100,
       "native_layer_effects": 16,
       "field": "bankMotion",
       "capability_source": "workflow.py motion-bank returns native_types per entry",
-      "timing": "uniform word timing inside layer interval, not speech alignment",
+      "timing": "uniform word timing inside layer interval, not speech alignment (decrypt is Arabic-safe whole-word)",
       "shared_engines": [
         "preview",
+        "hybrid",
         "remotion",
         "hyperframes"
       ],
@@ -101,16 +235,14 @@
     }
   },
   "not_connected": [
-    "sentence-wide per-word karaoke/highlight",
+    "live DaVinci Resolve scripting bridge or direct Resolve RPC injection (use .otio manual file handoff instead)",
     "3D generated scenes",
-    "collage B-roll engine",
-    "automatic beat effects/detection",
-    "multicamera synchronization/face tracking",
-    "DaVinci scripting bridge",
-    "transparent background/video replacement",
+    "automatic AI image/video-generation or collage B-roll engine",
+    "multicamera synchronization or active automatic face-tracking reframing",
     "cloud access to local SSD",
     "optical-flow interpolation",
-    "AI video upscaling"
+    "AI video upscaling",
+    "non-commercial MMS / CC-BY-NC alignment weights"
   ],
   "manual_layer_multi_selection": {
     "status": "connected",
@@ -139,6 +271,6 @@
     "zoom": "continuous anchored zoom, fit all/selection, local per-work view",
     "layers": "packed display groups, inline copy edit, quick controls, uniform preview handles, manual locks",
     "timing": "multiple-layer time shifts, both trim edges, optional snap, one Undo entry per pointer edit",
-    "source_previews": "private cached thumbnails and normalized source waveform; no uploads"
+    "source_previews": "private cached thumbnails, short-GOP VideoToolbox proxies, and normalized source waveform; no uploads"
   }
 }

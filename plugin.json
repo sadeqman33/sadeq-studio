@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "sadeq-studio",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "description": "Project-aware agent video workflow and local Arabic timeline editor by Sadeq Ammar",
   "author": {
     "name": "Sadeq Ammar"
@@ -12,7 +12,7 @@
         "displayName": "Sadeq Studio",
         "developerName": "Sadeq Ammar",
         "shortDescription": "Project-aware video workflow",
-        "longDescription": "Local project memory, independent editable timelines, Arabic text and local Remotion/Hyperframes 1080p export. The calling Codex chat plans videos using saved identity and the requested feeling.",
+        "longDescription": "Local project memory, 9 built-in + extracted Style Packs, 3-tier AI Style DSL, independent Timeline v2 editing, Apple Silicon Split-Plane Hybrid 1080p/4K export, timestamped Review Page, automated Export QA, 17-tool loopback MCP server, and DaVinci .otio handoff.",
         "category": "Productivity",
         "defaultPrompt": "سوّيلي فيديو من ذاكرة مشروعي والإحساس اللي أريده، وافتحه للتعديل اليدوي."
       }

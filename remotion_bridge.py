@@ -3,7 +3,7 @@
 Only structured edit data enters our fixed React composition. No generated code,
 remote media, cloud deployment or changes to source footage.
 """
-import json, math, subprocess
+import json, math, os, subprocess, sys
 from pathlib import Path
 import hyperframes_bridge as hf
 import layers as ly
@@ -13,6 +13,21 @@ import render_runtime as rr
 ROOT=Path(__file__).resolve().parent
 VERSION='4.0.534'
 FPS=30
+
+def local_layer_export_enabled(p,props):
+    """Only explicitly configured works use the bounded local fallback."""
+    try:
+        allowed=json.loads((Path.home()/'.config/sadeq-studio/local-layer-exports.json').read_text())
+    except (OSError,ValueError):return False
+    if not isinstance(allowed,dict):return False
+    ids=allowed.get(p['id'],[])
+    if not isinstance(ids,list) or p.get('active_work_id') not in ids:return False
+    supported={None,'riseUp','blurIn','wordDrop','rubberPop','scrollReveal','wordPath'}
+    return ((props['width'],props['height'],props['fps'])==(2160,3840,60)
+            and len(props['clips'])==1 and not props['clips'][0].get('text')
+            and all(l.get('type') in ['text','icon'] and l.get('motion')=='fade'
+                    and l.get('bankMotion') in supported and l.get('rotation',0)==0
+                    for l in props.get('layers',[])))
 
 def ready():
     for package in ['remotion','@remotion/bundler','@remotion/renderer','@remotion/media']:
@@ -41,7 +56,6 @@ def prepare(p,out,probe,command,font,j):
     metas=[]
     for c in props['clips']:
         source=Path(assets[c['asset']]['path']); meta=probe(source)
-        if meta['hdr']:raise ValueError('المقطع HDR؛ حوّله إلى SDR قبل تصدير Remotion')
         metas.append((source,meta))
     folder=out/'remotion';public=folder/'public';public.mkdir(parents=True)
     # Private font bytes remain in this local export directory, never in a package.
@@ -54,8 +68,9 @@ def prepare(p,out,probe,command,font,j):
         if silent:cmd+=['-f','lavfi','-i','anullsrc=r=48000:cl=stereo']
         cmd+=['-t',str(duration),'-vf',rr.clip_filter(meta,props['width'],props['height'],props['fps'],pad_tail=True),
               '-map','0:v:0','-map','1:a:0' if silent else '0:a:0','-af','apad',
-              '-c:v','libx264','-preset','fast','-crf','18','-pix_fmt','yuv420p',
-              '-c:a','aac','-ar','48000','-ac','2','-movflags','+faststart','-y',str(public/c['src'])]
+              '-c:v','libx264','-preset','fast','-crf','18','-pix_fmt','yuv420p']
+        if meta.get('hdr'):cmd+=['-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709']
+        cmd+=['-c:a','aac','-ar','48000','-ac','2','-movflags','+faststart','-y',str(public/c['src'])]
         rr.cached_clip(source,public/c['src'],cmd,command,max(180,int(duration*15)),out.parent.parent/'.render-cache/remotion',j)
     props['layers']=ly.freeze(p,public)
     (folder/'props.json').write_text(json.dumps(props,ensure_ascii=False,indent=2))
@@ -70,8 +85,12 @@ def render(p,out,probe,command,font,j):
     log=out/'remotion.log';total=props['durationInFrames']/props['fps']
     rr.phase(j,'bundle',f'أجهّز Remotion {props["width"]}×{props["height"]} · {props["fps"]} فريم…')
     try:
-        result=rr.monitored([hf.node(),str(ROOT/'remotion/render.cjs'),str(folder)],log,j,
-                            max(600,int(total*45)),cwd=ROOT,env=hf.environment())
+        runner=([sys.executable,str(ROOT/'local_layer_renderer.py'),str(folder)]
+                if local_layer_export_enabled(p,props)
+                else [hf.node(),str(ROOT/'remotion/render.cjs'),str(folder)])
+        env={**hf.environment(),'SADEQ_REMOTION_BUNDLE_CACHE':os.environ.get('SADEQ_REMOTION_BUNDLE_CACHE',str(out.parent.parent/'.render-cache/remotion-bundle'))}
+        result=rr.monitored(runner,log,j,
+                            max(600,int(total*45)),cwd=ROOT,env=env)
     except subprocess.TimeoutExpired:raise ValueError('تصدير Remotion تجاوز الوقت؛ المسودة والتفاصيل محفوظة')
     if result or not (folder/'video.mp4').exists():
         raise ValueError('Remotion ما كمل التصدير: '+log.read_text(errors='replace')[-1200:])

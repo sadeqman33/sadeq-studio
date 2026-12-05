@@ -1,4 +1,4 @@
-# VoiceStudio local narration — Studio 0.20.0
+# VoiceStudio local narration — Studio 0.21.0
 
 VoiceStudio 0.5.7 runs independently, normally at http://127.0.0.1:3900. Its app/runtime/model files and generated recordings stay outside the public plugin package. Install the official Apple Silicon app; select MLX-Audio and download/select mlx-community/VoxCPM2-8bit (about 3.23 GB). The model card declares Apache-2.0 and Arabic support. The default OmniVoice model has separate noncommercial terms; do not substitute it silently. No model/provider switch is performed during narration.
 

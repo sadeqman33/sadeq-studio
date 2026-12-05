@@ -20,12 +20,13 @@
   const a=nearest(first+delta,targets,threshold)-(first+delta),b=nearest(last+delta,targets,threshold)-(last+delta);
   if(a||b)delta+=!a?b:!b?a:Math.abs(a)<=Math.abs(b)?a:b;
   delta=clamp(delta,-first,total-last);
-  return rows.map(l=>({...structuredClone(l),start:+(l.start+delta).toFixed(6),end:+(l.end+delta).toFixed(6)}));
+  return rows.map(l=>{const next={...structuredClone(l),start:+(l.start+delta).toFixed(6),end:+(l.end+delta).toFixed(6)};if(next.karaoke)next.karaoke=next.karaoke.map(w=>({...w,start:+(w.start+delta).toFixed(6),end:+(w.end+delta).toFixed(6)}));return next;});
  }
  function trim(l,edge,time,total,fps,targets=[],threshold=0){
   if(l.locked)throw Error('الطبقة مقفولة');const next=structuredClone(l),step=1/fps;
   time=frame(nearest(time,targets,threshold),fps,total);
   if(edge==='start')next.start=clamp(time,0,l.end-step);else next.end=clamp(time,l.start+step,total);
+  if(next.karaoke){next.karaoke=next.karaoke.filter(w=>w.start<next.end&&w.end>next.start).map(w=>({...w,start:Math.max(w.start,next.start),end:Math.min(w.end,next.end)}));if(next.karaoke.length)next.text=next.karaoke.map(w=>w.text).join(' ');else{delete next.karaoke;delete next.highlightColor;}}
   return next;
  }
  const api={clamp,frame,anchoredScroll,lanes,nearest,shift,trim};

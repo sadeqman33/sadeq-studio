@@ -1,0 +1,4 @@
+interface:
+  display_name: "Voice Reference Review"
+  short_description: "Review voice references and compare local speech trials"
+  default_prompt: "Use $voice-reference-review to inspect my local recordings and prepare a traceable voice reference."

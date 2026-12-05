@@ -2,7 +2,31 @@
 import json,zipfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent
-FILES=['voicestudio_bridge.py','creation.py','studio_ui.js','studio_ui.css','motion_bank.py','bank_motion.js','motion_bank_ui.js','motion_bank.css','timeline_ui.js','timeline_geometry.js','media_previews.py','render_runtime.py','layer_geometry.js','editor_history.js','render_settings.py','captions.py','captions_ui.js','timeline_tools.js','build_package.py','AGENTS.md','.gitignore','layers.py','layers.js','layers_ui.js','server.py','app.js','index.html','style.css','caption.cjs','browser_runtime.cjs','start.command','README.md','COPYRIGHT','SOURCE.json','plugin.json','package.json','package-lock.json','requirements.txt','iraqi_review.py','video_library.py','speech_worker.py','requirements-transcription.txt','setup-transcription.command','logo.png','project_memory.py','motion.js','motion.css','motion.cjs','memory_documents.py','hyperframes_bridge.py','voiceover.py','workflow.py','typography.py','video_works.py','setup-hyperframes.command','setup-remotion.command','remotion_bridge.py','speech_edit.py','cutout.py','cutout_worker.py','requirements-cutout.txt','setup-cutout.command']
+FILES=[
+    'launch_local.py','Start Sadeq Studio.command','اقرأني.txt','export_trash.py',
+    'local_layer_renderer.py','voicestudio_bridge.py','creation.py','studio_ui.js',
+    'studio_ui.css','motion_bank.py','bank_motion.js','motion_bank_ui.js',
+    'motion_bank.css','timeline_ui.js','timeline_geometry.js','media_previews.py',
+    'render_runtime.py','layer_geometry.js','editor_history.js','render_settings.py',
+    'captions.py','captions_ui.js','timeline_tools.js','build_package.py','AGENTS.md',
+    '.gitignore','layers.py','layers.js','layers_ui.js','server.py','app.js',
+    'index.html','style.css','caption.cjs','browser_runtime.cjs','start.command',
+    'README.md','COPYRIGHT','SOURCE.json','plugin.json','package.json',
+    'package-lock.json','requirements.txt','iraqi_review.py','video_library.py',
+    'speech_worker.py','requirements-transcription.txt','setup-transcription.command',
+    'logo.png','project_memory.py','motion.js','motion.css','motion.cjs',
+    'memory_documents.py','hyperframes_bridge.py','voiceover.py','workflow.py',
+    'typography.py','video_works.py','setup-hyperframes.command',
+    'setup-remotion.command','remotion_bridge.py','speech_edit.py','cutout.py',
+    'cutout_worker.py','requirements-cutout.txt','setup-cutout.command',
+    # v0.21.0 modules: Split-Plane Hybrid renderer, Apple Vision cutout, Style Packs,
+    # Timeline v2, Review Loop, Reference Style Extractor, Export QA, MCP & OTIO
+    'export_qa.py','hybrid_renderer.py','mcp_server.py','motion_math.py',
+    'otio_export.py','procedural_assets.py','prosody_align.py','review.css',
+    'review.html','review.js','review_notes.py','sprite_baker.cjs',
+    'style_compiler.py','style_extractor.py','style_packs.py',
+    'sync_local_skills.py','timeline_v2.py','vision_cutout.py','vision_cutout.swift',
+]
 def build():
     manifest=json.loads((ROOT/'plugin.json').read_text())
     overlay=json.loads((ROOT/'.codex-plugin/plugin.json').read_text())

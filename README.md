@@ -2,7 +2,20 @@
 
 **By Sadeq Ammar · صادق ستوديو**
 
-A local video workflow for Codex: describe the project, style and feeling in a chat; the agent uses saved project knowledge to create an editable video. Open that video's own timeline, make small changes by hand, then export MP4.
+A local video workflow for Codex: describe the project, style and feeling in a chat; the agent uses saved project knowledge to create an editable video. Open that video's own timeline, make small changes by hand, review versions with timestamped notes, then export 1080p/4K MP4 or hand off `.otio` to DaVinci Resolve.
+
+## What's New in v0.21.0
+
+- **Split-Plane Hybrid Apple Silicon Renderer (`hybrid_renderer.py`, `sprite_baker.cjs`, `procedural_assets.py`):** Hardware-accelerated FFmpeg VideoToolbox + Apple Metal CoreImage 1080p/4K pipeline with BT.709 faststart encoding, automatic HDR→SDR tone-mapping, animated frosted glass, post-composite 35mm grain/halation/vignette, a warm headless Chromium HarfBuzz RTL sprite baker, and `<2 s` labeled **Preflight Sheet** visual previews before committing to a full export.
+- **9 Built-in + Reference-Extracted Custom Style Packs (`style_packs.py`, `style_extractor.py`):** Nine original Arabic + English Style Packs (`studio-wall-depth`, `editorial-spotlight`, `podcast-rhythm`, `glass-clarity`, `lounge-prestige`, `tactile-story`, `hairline-editorial`, `documentary-depth`, `device-showcase`), plus read-only **Reference Style Extraction** (`POST /api/extract-style` / MCP `extract_style_pack`) that analyzes cut cadence, color mood/palette, motion energy, and contact sheets from a local video, project asset, or public URL and saves reusable custom packs under `<data_dir>/style-packs/` while preserving per-project brand palette precedence (`respect_brand_memory: true`).
+- **3-Tier AI Style DSL (`style_compiler.py`, `timeline_v2.py`):** Compact ~50-line `sadeq.edit_spec.v1` beat sheets with 14 macros compile deterministically (`<50 ms`) into 100% manually editable **Timeline v2** works (`sadeq.timeline.v2`) featuring V1/V2 cutaway & PiP clips, a decoupled chest-safe `caption_track` (`y = 56..70%`, `x < 85%`, `<bdi dir="ltr">`, One Loud Word), 11 structured cards (including `hairlineFrame` and 3D-tilted CSS `deviceMockup`), dry-run `validate_spec`, surgical single-beat `patch_beat`, and strict 4-token conflict guards + `locked: true` manual layer preservation.
+- **Timestamped Review Page (`/review/<project>/<work>`, `review.html`, `review.js`, `review_notes.py`):** Interactive local review surface with export version switcher, synchronized side-by-side Before/After comparison, click-on-video `(x%, y%)` spatial pins across 6 Arabic categories, frame-accurate stepping, auto-resolved clip/`source_t`/caption/beat context, structured Iraqi Arabic agent briefs, and local approval + direct MP4 download.
+- **Automated Export QA & Whisper Hallucination Auditor (`export_qa.py`, `prosody_align.py`):** Read-only 5-check MP4 verification (`stream_metadata` BT.709 + `moov`-before-`mdat` faststart, `black_frames`, `frozen_frames` with intentional still-clip exemptions, `audio_loudness` EBU R128 `-14 LUFS`/clipping/silence, and RGB24 `color_fidelity`), diagnostic `audit_transcript` for Whisper boilerplate/repetition loops/collapsed timings without fabricating speech, and commercial-safe Apache-2.0 `wav2vec2` + BSD-2 `ctc-forced-aligner` local prosody alignment (non-commercial MMS / CC-BY-NC blocked).
+- **Smart Arabic Kashida Behind-Subject & Apple Vision 1080p/4K Depth Cutout (`vision_cutout.swift`, `vision_cutout.py`):** On-demand compiled native macOS Swift helper (`AVFoundation`, `Vision`, `CoreImage`) delivering 1080p/4K60 alpha mattes with foreground-preserving border decontamination (`--decontaminate`), progressive 3-plane `rackFocus`, and `VNDetectFaceRectanglesRequest` head-box detection driving typographically valid dual-joining Arabic Kashida `headGap` spacing behind the speaker.
+- **Disney Motion Timing & Velocity-Driven SFX (`motion_math.py`, `procedural_assets.py`):** Asymmetric `enter`/`exit`/`move`/`settle` curves, closed-form damped springs, anticipation, volume-preserving squash & stretch, follow-through, arcs, 180° shutter directional motion blur, J/L audio fades, sidechain-ducked music, and restrained velocity-driven procedural SFX (`autoVelocitySfx`, `-24..-17 dBFS`, `±4%` pitch jitter).
+- **Dynamic Local Font Registry (`typography.py`, `GET /api/fonts`):** Automatically discovers locally installed SFNT and variable/multi-weight Arabic & Latin fonts across `SADEQ_FONT_DIR`, `~/Library/Fonts`, `/Library/Fonts`, and `/System/Library/Fonts` without bundling or redistributing font files.
+- **17-Tool Local Loopback MCP Server & Canonical Skill Sync (`mcp_server.py`, `sync_local_skills.py`):** Pure-Python stdlib JSON-RPC 2.0 MCP server strictly bound to loopback (`127.0.0.1:8794`) covering project discovery, media search, style extraction, spec validation/compilation, surgical beat patching, preflight sheets, Vision mattes, export, Export QA, transcript audits, review-note loops, and `.otio` export—paired with decoupled `runtime.json["data_dir"]` resolution.
+- **DaVinci Resolve `.otio` Handoff (`otio_export.py`):** Exports verified OpenTimelineIO (`Timeline.1`) files with V1, V2, A1–A4 (including J/L cuts), and Stack Markers strictly inside `<data_dir>/<project_id>/exports/` for manual `File → Import → Timeline` finishing in DaVinci Resolve (no unsupported live scripting bridge claimed).
 
 ## هوية الواجهة · 0.19.1
 
@@ -116,7 +129,7 @@ The plugin is **Sadeq Studio**, authored by **Sadeq Ammar**, with workflow tag `
 
 Before using an installed plugin with existing projects, save `~/.config/sadeq-studio/runtime.json` locally with `{"runtime_root": "/absolute/path/to/your/existing/studio"}`. Choose the app directory already holding your project data, not the installed plugin cache. Verify it contains workflow.py and server.py. The skill reads this configuration before using the existing local service; it never moves your projects or starts an empty duplicate registry. Runtime paths and private brand references remain outside the published package. After installing, open a new chat and select Sadeq Studio or invoke `$sadeq-studio`.
 
-The plugin contains 16 discoverable skills. The main skill routes a request through only the required stages, sharing one execution contract and the actual structured timeline schema.
+The plugin contains 17 discoverable skills. The main skill routes a request through only the required stages, sharing one execution contract and the actual structured timeline schema.
 
 | Stage or production mode | Packaged skill |
 |---|---|
@@ -164,7 +177,7 @@ VoiceStudio is the narration provider. Run its separate local app, select MLX-Au
 
 ```sh
 python3 -m unittest discover -p 'test_*.py'
-node --check app.js
+node --check app.js && node --check studio_ui.js && node --check review.js && node --check layers.js && node --check bank_motion.js && node --check sprite_baker.cjs && node --check remotion/render.cjs
 python3 build_package.py
 ```
 
@@ -238,3 +251,7 @@ Agent interface: workflow.py motion-bank, motion-preferences and motion-plan. Se
 ### 0.19.2 — expanded motion references
 
 The local motion bank now includes 100 official v6.0.1 reference demonstrations and posters. The 16 existing native layer effects remain the executable set; 3D, speaker-mask and complex scene references are explicitly labeled in the gallery. Agent guidance now connects the requested feeling to restrained or emphasized moments and checks complete speech, Arabic readability and actual output before delivery. No project data is bundled. See motion-bank/SOURCE.json for the pinned release and archive checksum.
+
+## Local launcher & decoupled data directory
+
+Run `Start Sadeq Studio.command` (or `start.command`) to launch on `http://127.0.0.1:8794/`. `launch_local.py`, `server.py`, and `mcp_server.py` resolve project storage in strict order: `SADEQ_DATA_DIR` → `~/.config/sadeq-studio/runtime.json["data_dir"]` → `runtime.json["runtime_root"]/data` → `./data`, keeping private works outside the source repository. Use `python3 sync_local_skills.py --dry-run` (or `--apply`) to keep local skill symlinks aligned with this checkout without touching unrelated skills or `runtime.json`.

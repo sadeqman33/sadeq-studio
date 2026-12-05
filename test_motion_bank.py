@@ -64,7 +64,8 @@ class BankHTTPTests(WorkflowTests):
    with self.assertRaises(urllib.error.HTTPError) as e:urllib.request.urlopen(base+path)
    self.assertEqual(e.exception.code,404)
   health=self.client.call('/api/health');self.assertEqual(health['motion_bank']['catalog'],100)
-  self.assertEqual(health['studio_version'],'0.19.2')
+  plugin_version=json.loads((server.ROOT/'plugin.json').read_text())['version']
+  self.assertEqual(health['studio_version'],plugin_version)
  def test_real_both_engines(self):
   plan=self.plan();plan.update(renderer='remotion',ratio='9:16',layers=[{'id':'aabbccdd','type':'text','text':'صادق ستوديو','start':0,'end':1,'x':50,'y':50,'fontSize':160,'bankMotion':'riseUp','enterDuration':.6}]);plan['clips'][0].update(start=0,end=1,text='')
   self.client.call('/api/agent-plan',plan)

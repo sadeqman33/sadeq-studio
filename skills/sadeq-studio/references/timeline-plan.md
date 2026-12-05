@@ -1,64 +1,99 @@
-# Executable timeline and handoff
+# Executable timeline (`sadeq.edit_spec.v1` & Timeline v2)
 
-## Mapping decisions to data
+## Preferred Path: Tier-3 Compact Edit Spec (`sadeq.edit_spec.v1` → `compile_edit_spec`)
 
-The source library is evidence and available media; it is not the timeline. Select only shots needed for THIS video. Record the creative outline with the intended feeling, opening, coherent development and ending; use a CTA only when it suits the purpose. Explain key source choices and omitted repeated takes in reason (maximum 2000 characters).
+Instead of hand-authoring hundreds of raw keyframes and caption boxes, author a compact ~50-line `sadeq.edit_spec.v1` JSON spec and compile it deterministically (`<50 ms`) via MCP `compile_edit_spec` (`POST /api/compile-spec` / `workflow.py compile-spec`) into a 100% manually editable Timeline v2 (`sadeq.timeline.v2`) work.
 
-Use actual IDs and context tokens: project_id, memory_revision, base_fingerprint, selected_assets (1–12 IDs), asset_fingerprints (exact map), reason, renderer, ratio, clips. Optional export_settings sets resolution (1080 or 4k) and fps (30 or 60); omitted values preserve the open work settings, default 1080/30. Basic refuses 4K/60 and independent layers. Optional layers supplies independent overlays. Optional title names a new work. Optional work_id revises the exact already-open work. The JSON schema in plan.schema.json documents the payload; source duration and stale/work checks remain runtime validations.
-
-renderer is remotion when available_renderers.remotion is true, otherwise hyperframes when available; basic is a fallback that refuses independent layers and has no timed text support. Honor an explicit engine choice when available. ratio is 9:16 or 16:9. Clips last at least one frame at the selected export fps for Remotion. At most 100 sequential clips. No arbitrary JSX, remote media URLs or asset imports in a plan.
-
-Each clip has asset, start, end, text; optional motion, textY, textStart, textEnd, mute. No other clip fields. start/end are SOURCE seconds and satisfy 0 <= start < end <= source duration. text is <=90 characters; empty string means no overlay. motion is inherit/plain/kinetic/paper/fade/pop/blur. textY is 15–75 percent (24 top, 45 middle, 63 lower are convenient positions, not face-safe guarantees). textStart/end are relative to the TRIM: 0 <= textStart < textEnd <= end-start. Omit both for a full-clip overlay. mute defaults false.
-
-## Independent layers (preferred for new agent videos)
-
-Keep new clips.text empty and put each editable phrase, supplied photo or icon in the top-level layers array. Each layer has its own timeline lane and can overlap other overlays or span several sequential clips without cutting speech. Never burn designed text into intermediate video pixels when an editable text layer can express it. Text already recorded in source pixels cannot be edited as a text field.
-
-At most 100 layers. Required id is a unique 8–32 lowercase hexadecimal string; type is text/image/icon; end must exceed start. start/end are GLOBAL seconds from the video's beginning, not source or clip-relative seconds. Default start is 0; runtime bounds are 0–86400. Keep requested visible intervals inside the actual video duration. name is at most 100 characters. Common fields: x/y center anchor (0–100 percent), width (1–100 percent of frame), opacity (0–1), rotation (-180–180 degrees), motion (plain/kinetic/paper/fade/pop/blur), enabled (boolean). Array order sets visual stacking above footage and legacy captions; later items are in front. Optional enterDuration/exitDuration are 0–5 seconds (0 means instant); exitMotion is none/plain/kinetic/paper/fade/pop/blur. Motions are clamped to half the visible interval to preserve a reading hold. No separate zIndex/track keys.
-
-Text layers accept text (<=500 characters; use short readable phrases), font (locally available Hacen Beirut or Alexandria), fontSize (16–240 at 1080 frame width), color (six-digit hex). Defaults: x/y 50, width 70 for text/30 for media, opacity 1, rotation 0, motion plain, enabled true; font follows saved typography, fontSize 64, color white. Explicitly choose project-approved font/color/placement. The layer font/color are independent of legacy clip captions; changing copy doesn't change recorded speech. Each word can be its own editable timed text layer. Sentence-wide karaoke highlighting, animated underlines and face tracking are not connected.
-
-Images/icons use asset from context.overlay_assets, never a source video ID, path, URL, JSX or embedded base64 in a plan. Import a requested local asset first: python3 workflow.py import-image --project ID --file /absolute/photo.png --kind image (or icon). PNG/JPEG/WebP <=8 MB, <=24 megapixels are locally sanitized to static PNG (transparency preserved, dimensions capped at 4096); SVG is refused and animation is not retained. An icon is a supplied/imported image asset, not an automatic icon generator. Retrieve fresh context after import, then use the returned registry ID. Preserve dependency/asset licenses; do not redistribute private assets.
-
-NEW work: omitted layers defaults to []; explicit layers are saved only to this work. EXISTING revision: retrieve that exact open work's layers; include the full updated array to change it. Omitted layers preserves existing layers for compatibility; [] explicitly clears them. Preserve unrelated manual layers/IDs/stacking when revising one element. Runtime validates IDs, fonts, imported assets and finite numeric values; image hashes are checked again before actual export. Work, memory and source conflict guards still apply.
-
-Example overlay objects (replace image asset with an imported project ID):
+### Compact `sadeq.edit_spec.v1` example
 
 ```json
-[
-  {"id":"aabbccdd","type":"text","name":"العنوان","text":"تعلّم خطوة بخطوة","start":0.2,"end":3,"x":50,"y":63,"width":75,"font":"Hacen Beirut","fontSize":76,"color":"#ffffff","motion":"fade"},
-  {"id":"bbccddee","type":"icon","name":"أيقونة","asset":"IMPORTED_ASSET_ID","start":1,"end":3,"x":80,"y":35,"width":15}
-]
+{
+  "schema_version": "sadeq.edit_spec.v1",
+  "style_pack": "studio-wall-depth",
+  "aspect": "9:16",
+  "renderer": "hybrid",
+  "clips": [
+    {
+      "id": "c1",
+      "asset": "ASSET_A",
+      "start": 1.2,
+      "end": 7.8,
+      "role": "a_roll",
+      "tighten_silences": true,
+      "transition_out": {"type": "lightLeak", "duration": 0.32, "sfx": "whoosh_soft"}
+    },
+    {
+      "id": "c2",
+      "asset": "ASSET_A",
+      "start": 10.4,
+      "end": 18.0,
+      "role": "a_roll",
+      "j_cut_ms": 200
+    }
+  ],
+  "v2_clips": [
+    {"id": "b1", "asset": "ASSET_B", "start": 0.5, "end": 3.0, "at_clip": "c2", "offset": 1.2, "mode": "cutaway", "mute": true}
+  ],
+  "captions": {
+    "enabled": true,
+    "source": "aligned_transcript",
+    "y": 63,
+    "emphasis_words": ["النتيجة", "3x", "بغداد"]
+  },
+  "beats": [
+    {"id": "hook", "macro": "depth_hook_title", "at_clip": "c1", "offset": 0.1, "duration": 2.4, "headline": "ليش يفرق التصميم؟", "behind_subject": true},
+    {"id": "punch1", "macro": "camera_punch_in", "at_clip": "c1", "offset": 2.6, "scale": 1.12, "hold": 2.2},
+    {"id": "kpi1", "macro": "glass_stat_card", "at_clip": "c2", "offset": 0.6, "duration": 2.8, "value": "80%", "label": "وقت أقل بالمونتاج"}
+  ]
+}
 ```
 
-Do not put layer fields in clip objects. Video overlap, arbitrary transitions/zoom/face tracking/background effects remain unsupported clip keys. Imported voice audio and legacy work typography use the verified save/editor controls, not invented plan keys.
+### Supported `beats[]` macros (14 total)
 
-## Word captions and direct video editing
+| Macro | Compiles to | Required / Key fields |
+|---|---|---|
+| `depth_hook_title` | `depthTitle` (`zPlane: "behind_subject"` default) | `headline` (or `text`), optional `kicker`, `behind_subject`, `head_gap` (`headGap`: Smart Arabic Kashida spacing around Vision-detected head), `accent_dot`, `duration` |
+| `camera_punch_in` | Clip `camera` patch (eye-line anchor) | `mode` (`punchIn`/`pushIn`/`pullOut`/`handheld`), `scale` (`1.0..1.5`), `hold` |
+| `glass_stat_card` | `glassStat` frosted KPI card (`tabular-nums`) | `value` (or `toValue`), `label`, optional `delta`, `fromValue`, `unit`, `placement` |
+| `editorial_callout` | `calloutFrame` editorial highlight card | `title` / `text` / `bullets`, optional `frame_style`, `placement` |
+| `hairline_frame` | `hairlineFrame` 1px geometric frame + corner ticks | `headline` (or `title`/`text`), optional `kicker`, `subtitle`, `corner_ticks`, `line_width`, `border_color`, `frame_style`, `placement` |
+| `device_mockup` | `deviceMockup` 3D-tilted CSS phone/laptop card | `device` (`phone`\|`laptop`) + authorized local `image_path`/`asset` OR verified `title`/`headline`/`value`/`label`, optional `rotate_y`, `rotate_x`, `perspective`, `theme` (`dark`\|`light`\|`auto`), `sheen` |
+| `rtl_checklist` | `rtlChecklist` right-aligned staggered list | `items` (non-empty list of strings or `{text, checked, revealAt}`), optional `title` |
+| `lower_third` | `lowerThird` RTL speaker credential bar | `speaker_name` (or `name`), optional `role`, `badge` (`accent_bar`/`verified`/`dot`/`none`) |
+| `stack_tags` | `stackTag` staggered tag pills | `tags` (or `items`/`text`), optional `align` |
+| `paper_quote` | `paperQuote` tactile paper card | `quote` (or `text`), optional `attribution`, `kicker`, `paper_tone` |
+| `glass_arch` | `glassArch` behind-subject translucent arch | `headline` (or `text`), optional `kicker`, `badge`, `behind_subject`, `arch_radius` |
+| `pip_mode` | `v2_clips[]` entry (`mode: "pip"`) | `asset`, `source_start`, `source_end`, optional `pip_rect` (`x,y,width,height,borderRadius`) |
+| `music` | `audio_tracks.music` (ducked bed) | `asset` or `path`, `volume_db`, `duck_db`, `fade_in`, `fade_out`, `start_offset` |
+| `voiceover` | `audio_tracks.voiceover` | `asset` or `path`, `gain`, `volume_db`, `trim_start`, `trim_end`, `offset` |
 
-Manual editing needs no creative agent. Import a local source file with workflow.py import-video --project ID --file /absolute/video.mp4, or the editor's ＋ فيديو; originals stay read-only and the source is retained by rescans. The UI adds its full duration to the current timeline; start a separate work first when that is intended.
+Top-level optional `style_pack` accepts any of the 9 built-in packs (`studio-wall-depth`, `editorial-spotlight`, `podcast-rhythm`, `glass-clarity`, `lounge-prestige`, `tactile-story`, `hairline-editorial`, `documentary-depth`, `device-showcase`) or a saved custom extracted pack (`custom-<slug>` in `<SADEQ_DATA_DIR>/style-packs/`). Optional `auto_velocity_sfx` (`autoVelocitySfx`) enables velocity-driven subtle UI/whoosh SFX (`-24..-17 dBFS`, `±4%` pitch variance, default enabled on `device-showcase`).
 
-Select a timeline clip. workflow.py transcribe --project ID --clip CLIP_ID starts full local speech transcription without visual model analysis or project identity generation. Poll status before continuing. Reuse an unchanged cached transcript. workflow.py caption-suggest --project ID --clip CLIP_ID --mode words|segments returns proposed layers only; retrieve fresh context and explicitly include them in a plan/save to apply. Source word/segment times are intersected with the actual trim and mapped to the clip's global offset. Changed source/work/edit state is refused. Automatic words/timing still require review; missing words cannot be invented. Existing manual captions are preserved and the 100-layer limit refuses overflow instead of truncating silently.
+### Compiler guarantees & guardrails
 
-The Captions panel lists copy and global start/end for each word/phrase, permits search, selection and individual deletion. Splitting a layer at the playhead creates two editable intervals; delete or change only the intended fragment. Converting an existing phrase to word layers estimates durations by word length, labels timing as approximate and does not claim speech alignment. The local transcript path is the option for source-aligned automatic word times. Words appear as separate overlays, not a sentence karaoke highlight effect.
+- **Zero fabricated captions:** `captions.source` MUST be `"aligned_transcript"` or `"none"`; inline fabricated `captions.phrases` in `edit_spec` are rejected. Captions come strictly from local cached transcripts (commercial-safe Apache-2.0 CTC alignment).
+- **Arabic RTL syntactic chunking:** 2–4 word chunks; never strands bound Arabic prepositions/particles (`في`, `على`, `من`, `إلى`, `حتى`, `لا`, `ما`, `اللي`, `بس`...) at line ends and never splits `الـ`. Picks at most **One Loud Word** per chunk using `emphasis_words` + acoustic prosody.
+- **Safe zones & face avoidance:** Captions are clamped/warned to the chest safe zone `y = 56..70%`, `x < 85%`. Foreground cards solve around `face_box`, active captions, right-side UI (`x < 85%`), and previously placed or `locked: true` layers.
+- **Anti-fatigue pacing:** Silence tightening clamps dead air (`>550 ms`) to `180–240 ms` (preserving natural micro-breaths, never 0 ms). Validator warns on card cooldown violations (`<2.5–3.5 s`), missing breathing valleys (`<2.2–3.0 s` quiet stretch every `12–14 s`), and zoom punch overload (`>2` per `15 s`).
+- **Conflict tokens & manual locks:** `compile_edit_spec` and `patch_beat` enforce all 4 optimistic conflict tokens (`work_id`, `memory_revision`, `base_fingerprint`, `asset_fingerprints`) and preserve every manual `locked: true` layer untouched!
+- **Dry-run, surgical patching & review loop:** Run `validate_spec` first for pinpointed `{field, item_id, message}` feedback; inspect `<2 s` `render_preflight_sheet` PNG; tweak individual beats with `patch_beat(beat_id=..., changes={"delay": 0.35, ...})` without rebuilding the whole timeline. When acting on Sadeq's timestamped `/review/<pid>/<wid>` notes, fetch them via `get_review_notes` → apply targeted `patch_beat`/`compile_edit_spec` → `render_preflight_sheet` → `export_work` → `qa_check_export` → `resolve_review_notes`.
 
-## Existing clip captions
+## Direct Timeline v2 & Legacy v1 Plans (`/api/agent-plan` / `plan.schema.json`)
 
-Legacy clips retain one editable <=90-character caption per clip. Their textStart/textEnd are relative to that clip's trim, unlike global layers. Preserve them for existing work revisions unless the user asks to convert. Phrase-level timing is supported; per-word highlighting is not. Independent text layers avoid splitting continuous speech merely to change displayed copy.
+The source library is evidence and available media; it is not the timeline. Select only shots needed for THIS video (1–12 unique `selected_assets`). Record the creative outline and omitted repeated takes in `reason` (max 2000 chars).
 
-## Timeline UI
+Required conflict tokens and fields: `project_id`, `memory_revision`, `base_fingerprint`, `selected_assets`, `asset_fingerprints`, `reason`, `renderer`, `ratio`, `clips`. Optional: `title` (for NEW work), `work_id` (for revising the exact already-open work), `export_settings` (`resolution: "1080"|"4k"`, `fps: 30|60`), `style_pack`, `typography`, `motion_style`, `voiceover`, `v2_clips`, `caption_track`, `layers`, `audio_tracks`, `film_finish`.
 
-The preview is immediately above the timeline. VIDEO contains sequential source trims. Every independent text/image/icon has its own lane. The legacy TEXT row appears only when clip captions exist; a silent/empty-caption video still has its VIDEO bar. AUDIO/VOICE show saved audio context. Video tracks remain sequential.
+- **Renderers:** `hybrid` (fast Apple Silicon Split-Plane compositor, preferred default for Timeline v2), `remotion`, `hyperframes`, or `basic` (720p/30 fallback that refuses independent layers and 4K/60).
+- **Clips (`timeline[]`):** Max 200 clips (100 in legacy plans). `start`/`end` are SOURCE seconds (`0 <= start < end <= source duration`). Leave `clips.text` empty for new designs. Timeline v2 adds optional `camera` (`static`/`punchIn`/`pushIn`/`pullOut`/`handheld`), `transitionOut`/`transitionIn` (`cut`/`dissolve`/`whipLeft`/`whipRight`/`lightLeak`/`rackFocus`/`halftone`/`matte`), `speed` (`0.25..4.0`), `color` (preset + exposure/contrast/saturation/matchWhiteBalance), `audioGain`, `audioLeadMs` (J-cut), `audioLagMs` (L-cut), `role`, `sourceMacroId`.
+- **V2 B-Roll / PiP (`v2_clips[]`):** Max 100 clips. Positioned at global `at` seconds with source `start`/`end`, `duration`, `mode` (`cutaway` or `pip`), optional `pipRect` (`x,y,width,height,borderRadius`, right edge `<= 85%`), `jCutMs`/`lCutMs`, `mute`, `audioGain`.
+- **Decoupled `caption_track`:** Up to 2000 speech phrases decoupled from visual layers (`theme`: `chest_whisper`, `one_loud_word`, `soft_glow`, `frosted_pill`, `two_tone_stack`; `y` in `56..70%`, `x` safe `< 85%`, `lineHeight: 1.42`, `isolation: true`, automatic `<bdi dir="ltr">` wrapping).
+- **Independent visual `layers[]`:** Max 100 layers with GLOBAL `start`/`end` seconds. Types: legacy `text`, `image`, `icon` + 11 structured Sadeq Studio cards (`calloutFrame`, `hairlineFrame`, `deviceMockup`, `glassStat`, `rtlChecklist`, `lowerThird`, `stackTag`, `progressBar`, `depthTitle` with optional `headGap`/`headBox`, `glassArch`, `paperQuote`). Supports any locally discovered font (`list_fonts`), `fontWeight` (`100..900`), `stroke`, `shadow`, `glass`, `background`, `spring`, `directionalBlur`, `zPlane` (`foreground`|`behind_subject`|`background`), `isolation`, `locked`, `track` (`caption`|`title`|`card`|`depth`), `bankMotion`, and `sourceMacroId`.
+- **Audio bus (`audio_tracks`) & `film_finish`:** Independent `voiceover`, ducked `music`, restrained timed `sfx` + optional `autoVelocitySfx` (`-24..-17 dBFS`, `±4%` pitch jitter), `targetLufs` (`-14.0`), plus post-composite `grainOpacity`, `halationOpacity`, `vignetteStrength`, `matchWhiteBalance`, `matchBlackFloor`, and optional `lutPath`.
+- **Overlay images/icons:** Import local PNG/JPEG/WebP (≤ 8 MB) via `workflow.py import-image --project ID --file /abs/photo.png --kind image|icon`, refresh context, and reference `overlay_assets` IDs. No arbitrary JSX, SVG, remote URLs, or embedded base64 in plans.
 
-The user can add text/image/icon using the three plus buttons, select its bar to edit spelling/font/color/size/timing/position/motion, drag it in the preview to place it, drag its bar for timing or its end handle for duration, duplicate/hide/reorder/delete it, save and export. Scrubbing updates visible layers immediately. Layer entrance/exit preset and duration, image/icon replacement, word splitting and deletion are available in its inspector. Clip trims, splitting (S; applies to selected overlay when one is selected), reordering and zoom remain available. Global overlay times stay explicit after clip reorder/trim: inspect and adjust their intervals to the new sequence. Save/undo/history belong to the selected independent work. Return the exact project+work editor URL.
+## OpenTimelineIO (`.otio`) Handoff & Cutout
 
-## Cutout
-
-For requested selfie background blur/color, read available_renderers.cutout and use cutout --project ID --work WORK_ID --clip CLIP_ID --base-fingerprint TOKEN --mode blur|color --color '#172a25'. This transforms only the selected trim into a derived MP4, preserving source range and audio provenance; stale work/source/edit tokens refuse replacement. Poll status then fresh context. Original/history remain; rescans retain derived assets. Processing: <=120 seconds, 30fps, SDR, 720p with long side <=1280. It supports people, blur/solid background, not transparent layers or arbitrary replacement media. Review hair and motion edges. 1080 export cannot restore source detail lost during 720 processing.
-
-Manual editor shortcuts: Backspace/Delete removes the selected layer or clip from the draft; ⌘Z/Ctrl+Z undoes unsaved manual edits; ⌘⇧Z/Ctrl+Shift+Z (also Ctrl+Y) redoes; ⌘S/Ctrl+S saves; Space plays; S splits. Typing fields keep native text deletion/undo. Session edit history is scoped to the current work; saved history remains available after reloading. The original source file is never deleted.
-
-Shift-click (also Command/Ctrl-click) selects independent layers in the timeline, caption list or preview. Move their shared centre with Group X/Y or drag a selected preview layer; Group Size scales text fonts, image/icon widths and relative spacing together within supported limits. Delete removes all selected layers and Undo restores them. Clip selections stay individual.
-
-## Display grouping and manual locks
-
-Optional text `track` is `caption` or `title`; absent values display in the caption group. `locked` is an optional boolean used to prevent accidental manual editing. Neither merges layers nor changes stacking. Preserve these fields on existing revisions unless the user authorizes changing them. View zoom/group expansion/height are browser preferences and do not belong in the executable video plan.
+- **DaVinci Resolve handoff:** Call `export_otio` (or `python3 otio_export.py --project ID`) to write a validated `.otio` (`Timeline.1`) strictly inside `<SADEQ_DATA_DIR>/<project_id>/exports/` containing V1, V2, A1 (with J/L cuts), A2 (VO), A3 (music), A4 (SFX), and Stack Markers for captions/beats/layers. Source media stays read-only.
+- **Behind-subject depth matte:** Use `generate_vision_matte` (`POST /api/vision-matte`) for Apple Silicon Apple Vision 1080p/4K alpha mattes cached under `.render-cache/vision-mattes/`. Legacy 720p selfie background blur/color remains available via `workflow.py cutout`.
+- **Manual editor controls:** Every compiled Timeline v2 work remains 100% editable in the Studio UI (drag, trim, split `S`, multi-select, inline copy edit, `locked=true`, undo/redo `⌘Z`/`⌘⇧Z`, save `⌘S`, local preview thumbnails/waveforms).

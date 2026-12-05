@@ -1,5 +1,6 @@
 {
   "name": "Sadeq Studio",
+  "version": "0.21.0",
   "author": "Sadeq Ammar",
   "scope": "Standalone local app and project-aware agent workflow",
   "application_origin": "Original standalone implementation developed for Sadeq",
@@ -14,10 +15,64 @@
     "opencv": "4.11.0.86 — Apache-2.0, optional local processing",
     "numpy": "2.2.6 — BSD-3-Clause",
     "remotion-media": "4.0.534 — Remotion License",
-    "mediabunny": "1.56.1 — MPL-2.0, transitive local WebCodecs decoding"
+    "mediabunny": "1.56.1 — MPL-2.0, transitive local WebCodecs decoding",
+    "wav2vec2-large-xlsr-53-arabic": "jonatasgrosman/wav2vec2-large-xlsr-53-arabic — Apache-2.0, optional local Stage-2 Arabic CTC forced alignment (no weights bundled; MMS / CC-BY-NC strictly blocked)",
+    "wav2vec2-base-960h": "facebook/wav2vec2-base-960h — Apache-2.0, optional local Stage-2 English CTC forced alignment (no weights bundled)",
+    "ctc-forced-aligner": "BSD-2-Clause — reference CTC forced-alignment approach; local pure-Python/Numba Viterbi alignment in prosody_align.py"
   },
   "private_content": "No project memory, footage, transcripts, exports, credentials or font files included.",
-  "workflow_origin": "Original Studio-specific production modes; Sadeq-authored Arabic product, Meta diversification and Iraqi review preferences; 16 packaged skills share actual runtime contracts.",
+  "workflow_origin": "Original Studio-specific production modes; Sadeq-authored Arabic product, Meta diversification and Iraqi review preferences; 17 packaged skills share actual runtime contracts.",
+  "vision_cutout": {
+    "origin": "Original standalone macOS Swift helper (vision_cutout.swift + vision_cutout.py)",
+    "frameworks": [
+      "AVFoundation",
+      "Vision (VNGeneratePersonSegmentationRequest, VNDetectFaceRectanglesRequest)",
+      "CoreImage",
+      "CoreVideo",
+      "CoreMedia"
+    ],
+    "notes": "Compiled locally on demand into <data_dir>/.render-cache/bin/; supports 1080p/4K grayscale alpha mattes with foreground-preserving border decontamination (--decontaminate) and face/head-box detection for Smart Arabic Kashida headGap behind-subject typography. Zero third-party SDKs or bundled binaries."
+  },
+  "hybrid_renderer": {
+    "origin": "Original Sadeq Studio Split-Plane Hybrid Compositor (hybrid_renderer.py, sprite_baker.cjs, motion_math.py, procedural_assets.py)",
+    "architecture": "Plane 1 FFmpeg VideoToolbox/CoreImage hardware pipeline with progressive 3-plane rackFocus and animated frosted glass, Plane 2 multi-track audio bus with J/L cuts, sidechain ducking, velocity-driven procedural SFX, and EBU R128 -14 LUFS loudnorm, Plane 3 single warm headless Chromium HarfBuzz RTL sprite baker with Disney timing curves, Smart Arabic Kashida headGap, 11 structured cards, and <2s preflight contact sheet."
+  },
+  "style_packs": {
+    "origin": "9 original built-in Arabic + English Sadeq Studio Style Packs, Tier-3 deterministic compiler, and custom reference-extracted packs (style_packs.py, style_compiler.py, style_extractor.py, timeline_v2.py)",
+    "count": 9,
+    "packs": [
+      "studio-wall-depth",
+      "editorial-spotlight",
+      "podcast-rhythm",
+      "glass-clarity",
+      "lounge-prestige",
+      "tactile-story",
+      "hairline-editorial",
+      "documentary-depth",
+      "device-showcase"
+    ],
+    "notes": "Original Sadeq Studio creative DNA with dynamic local SFNT font registry (typography.py), strict per-project brand color precedence, custom extracted packs saved under <data_dir>/style-packs/, and zero copied third-party templates."
+  },
+  "style_extractor": {
+    "origin": "Original Reference Style Extractor (style_extractor.py)",
+    "notes": "Read-only FFmpeg scdet cut-cadence, RGB24/Pillow color mood/palette, motion energy, and labeled contact-sheet extraction from local reference clips, project assets, or public unauthenticated URLs. Respects active project brand memory by default."
+  },
+  "review_loop": {
+    "origin": "Original Timestamped Review Page and revision storage (review.html, review.css, review.js, review_notes.py)",
+    "notes": "Serves /review/<project_id>/<work_id> with export version switching, synchronized side-by-side Before/After comparison, click-on-video (x%, y%) spatial pins, frame stepping, auto-resolved clip/caption/beat context, structured Iraqi Arabic agent brief, and local approval/download."
+  },
+  "export_qa": {
+    "origin": "Original Automated Export QA and Whisper Hallucination Auditor (export_qa.py)",
+    "notes": "Read-only 5-check MP4 verification (BT.709/faststart stream metadata, blackdetect, freezedetect with still-clip exemptions, EBU R128 loudness/clipping/silence, source-to-export RGB24 color fidelity) plus diagnostic transcript audit without fabricating speech."
+  },
+  "mcp_server": {
+    "origin": "Original 17-tool Local Loopback MCP Server and Canonical Skill Sync (mcp_server.py, sync_local_skills.py)",
+    "notes": "Pure Python stdlib JSON-RPC 2.0 over stdin/stdout strictly bound to loopback (127.0.0.1:8794) with decoupled runtime.json data_dir resolution."
+  },
+  "otio_export": {
+    "origin": "Original OpenTimelineIO (.otio) Exporter (otio_export.py)",
+    "notes": "Writes validated OpenTimelineIO Timeline.1 files (V1, V2, A1-A4 with J/L cuts, and Stack Markers) strictly inside <data_dir>/<project_id>/exports/ for honest manual DaVinci Resolve import without claiming a live scripting bridge."
+  },
   "motion_bank": {
     "source": "https://github.com/majedphotos/video-ad-editor",
     "commit": "974571749790aad5b0e2c79d5fa017e3da668165",

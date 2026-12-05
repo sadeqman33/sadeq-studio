@@ -15,7 +15,7 @@ def number(value,low,high,label):
 def validate(p,items):
     if not isinstance(items,list) or len(items)>100:raise ValueError('لحد 100 طبقة بكل فيديو')
     known={a['id']:a for a in p.get('overlay_assets',[])};seen=set();out=[]
-    allowed={'id','type','name','text','asset','start','end','x','y','width','fontSize','font','color','opacity','rotation','motion','enabled','enterDuration','exitDuration','exitMotion','locked','track','bankMotion'}
+    allowed={'id','type','name','text','asset','start','end','x','y','width','fontSize','font','color','opacity','rotation','motion','enabled','enterDuration','exitDuration','exitMotion','locked','track','bankMotion','karaoke','highlightColor'}
     for l in items:
         if not isinstance(l,dict) or set(l)-allowed:raise ValueError('إعداد طبقة غير مدعوم')
         key=l.get('id');kind=l.get('type')
@@ -48,7 +48,22 @@ def validate(p,items):
             color=l.get('color','#ffffff')
             if not isinstance(color,str) or not re.fullmatch('#[a-fA-F0-9]{6}',color):raise ValueError('لون طبقة غير صالح')
             row.update(text=text,font=font,color=color,fontSize=number(l.get('fontSize',64),16,240,'حجم الخط'))
+            if 'karaoke' in l:
+                tokens=l['karaoke'];highlight=l.get('highlightColor','#B8EBFF')
+                if not isinstance(tokens,list) or not 1<=len(tokens)<=2:raise ValueError('الكابشن الملون يحتاج كلمة أو كلمتين')
+                if not isinstance(highlight,str) or not re.fullmatch('#[a-fA-F0-9]{6}',highlight):raise ValueError('لون تظليل غير صالح')
+                normalized=[];previous=start
+                for token in tokens:
+                    if not isinstance(token,dict) or set(token)!={'text','start','end'}:raise ValueError('توقيت الكلمة غير صالح')
+                    word=token['text']
+                    if not isinstance(word,str) or len(word.split())!=1 or len(word)>100:raise ValueError('الكلمة الملونة لازم كلمة واحدة')
+                    a=number(token['start'],start,end,'بداية الكلمة');b=number(token['end'],start,end,'نهاية الكلمة')
+                    if b<=a or a<previous-.000001:raise ValueError('كلمات الكابشن لازم بتوقيت متسلسل')
+                    normalized.append(dict(text=word,start=a,end=b));previous=b
+                if ' '.join(t['text'] for t in normalized)!=text:raise ValueError('الكلمات الملونة لا تطابق نص الكابشن')
+                row.update(karaoke=normalized,highlightColor=highlight)
         else:
+            if 'karaoke' in l or 'highlightColor' in l:raise ValueError('تظليل الكلمات للنص فقط')
             if l.get('asset') not in known:raise ValueError('صورة الطبقة مو مرتبطة بهالمشروع')
             row['asset']=l['asset']
         out.append(row)

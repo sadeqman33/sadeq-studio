@@ -1,9 +1,10 @@
 """Independent editable videos sharing one project's identity and media library."""
 import copy, hashlib, json, re, time, uuid
 
+V2_DEFAULTS={'style_pack':None,'caption_track':None,'v2_clips':[],'audio_tracks':None,'film_finish':None,'edit_spec':None}
 DEFAULTS={'creation_settings':{},'export_settings':{'resolution':'1080','fps':30},'layers':[],'timeline':[],'ratio':'9:16','renderer':'basic','motion_style':'plain',
           'typography':{'font':'Hacen Beirut','style':'classic'},'voiceover':{},'market':{},
-          'draft_reason':'','draft_origin':'manual','draft_memory_revision':None}
+          'draft_reason':'','draft_origin':'manual','draft_memory_revision':None,**V2_DEFAULTS}
 
 def write(path,value):
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -12,6 +13,11 @@ def write(path,value):
 def state(p):
     return {**{k:copy.deepcopy(p.get(k,v)) for k,v in DEFAULTS.items()},
             'profile_colors':copy.deepcopy(p.get('profile',{}).get('colors',['#f2eee5','#cb984f']))}
+
+def _normalize_saved(edit):
+    if not isinstance(edit,dict):return {}
+    return {**{k:copy.deepcopy(edit.get(k,v)) for k,v in DEFAULTS.items()},
+            'profile_colors':copy.deepcopy(edit.get('profile_colors',edit.get('profile',{}).get('colors',['#f2eee5','#cb984f'])))}
 
 def title(p,fallback='فيديو جديد'):
     reason=str(p.get('draft_reason','')).strip()
@@ -55,7 +61,8 @@ def ensure(p,folder):
         e['work_id']=wid;changed=True
     p['active_work_id']=active
     if active not in known and p.get('timeline'):
-        match=next((w['id'] for w in reversed(p['video_works']) if json.loads(snapshot(folder,w['id']).read_text())==state(p)),None)
+        cur=state(p)
+        match=next((w['id'] for w in reversed(p['video_works']) if _normalize_saved(json.loads(snapshot(folder,w['id']).read_text()))==cur),None)
         if match:p['active_work_id']=match
         else:begin(p,folder,title(p,'المسودة الحالية'))
         changed=True
@@ -69,13 +76,18 @@ def checkpoint(p,folder,record_history=True):
     row=find(p,wid);path=snapshot(folder,wid);new=state(p)
     if path.exists():
         old=json.loads(path.read_text())
-        if old==new:return
+        if _normalize_saved(old)==new:return
         if record_history:write(path.parent/'history'/f'{time.time_ns()}.json',old)
     write(path,new);row['updated']=time.time()
 
-def restore(p,edit):
+def apply(p,edit):
     for k,v in DEFAULTS.items():p[k]=copy.deepcopy(edit.get(k,v))
-    p['profile']['colors']=copy.deepcopy(edit['profile_colors'])
+    if 'profile_colors' in edit:
+        p.setdefault('profile',{})['colors']=copy.deepcopy(edit['profile_colors'])
+    return p
+
+def restore(p,edit):
+    return apply(p,edit)
 
 def open_work(p,folder,wid):
     row=find(p,wid);path=snapshot(folder,wid)

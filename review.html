@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>مراجعة الفيديو • Sadeq Studio</title>
+  <link rel="icon" type="image/png" href="/logo.png">
+  <link rel="stylesheet" href="/review.css">
+</head>
+<body>
+  <div id="loadingBanner" class="loading-banner" role="status" aria-live="polite" hidden>
+    <span class="pulse-dot"></span>
+    <span id="loadingText">جاري تحميل جلسة المراجعة…</span>
+  </div>
+
+  <header class="review-header">
+    <div class="header-brand">
+      <a class="brand-link" href="/" title="العودة إلى Sadeq Studio">
+        <img src="/logo.png" alt="Sadeq Studio" class="brand-logo">
+      </a>
+      <div class="brand-meta">
+        <div class="eyebrow">
+          <span>SADEQ STUDIO</span>
+          <span class="sep">·</span>
+          <span>غرفة المراجعة التفاعلية</span>
+          <span id="syncIndicator" class="sync-pill" title="تحديث تلقائي عند جهوزية نسخة تصدير جديدة">
+            <span class="sync-dot"></span>
+            <span id="syncText">متصل محلياً</span>
+          </span>
+        </div>
+        <div class="title-row">
+          <h1 id="workTitle">مراجعة الفيديو</h1>
+          <span id="projectBadge" class="meta-chip" hidden></span>
+          <span id="stylePackBadge" class="meta-chip style-pack-chip" hidden></span>
+          <span id="approvalBadge" class="approval-badge" data-approved="false">قيد المراجعة</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="header-actions">
+      <button id="copyPromptBtn" type="button" class="btn primary">
+        <span class="btn-icon" aria-hidden="true">✦</span>
+        <span>نسخ ملاحظات للذكاء الاصطناعي</span>
+        <span id="openCountBadge" class="count-pill">0</span>
+      </button>
+      <button id="approveBtn" type="button" class="btn approve-btn" aria-pressed="false">
+        <span class="btn-icon" aria-hidden="true">✓</span>
+        <span id="approveBtnLabel">اعتماد العمل (Approve)</span>
+      </button>
+      <a id="downloadMp4Btn" class="btn" href="#" download aria-disabled="true">
+        <span class="btn-icon" aria-hidden="true">↓</span>
+        <span>تحميل MP4</span>
+      </a>
+      <a id="openTimelineBtn" class="btn ghost" href="/">
+        <span class="btn-icon" aria-hidden="true">▣</span>
+        <span>فتح بالتايملاين</span>
+      </a>
+    </div>
+  </header>
+
+  <div id="liveJobBanner" class="live-job-banner" role="status" aria-live="polite" hidden>
+    <span class="pulse-dot"></span>
+    <span id="liveJobText">الإيجنت يجهّز نسخة تصدير جديدة… ستتحدث الصفحة تلقائياً عند الانتهاء.</span>
+  </div>
+
+  <div id="errorBanner" class="error-banner" role="alert" hidden>
+    <span id="errorText"></span>
+    <button id="retryLoadBtn" type="button" class="btn small">إعادة المحاولة</button>
+  </div>
+
+  <main class="review-layout">
+    <!-- Video Stage & Frame-Accurate Timeline Column -->
+    <section class="stage-column" aria-label="معاينة الفيديو ومؤشر الوقت">
+      <div class="version-bar panel">
+        <div class="version-bar-right">
+          <span class="bar-label">نسخ التصدير</span>
+          <div id="versionPills" class="version-pills" role="tablist" aria-label="اختيار نسخة التصدير"></div>
+          <select id="versionSelect" class="version-select" aria-label="نسخة الفيديو" hidden></select>
+        </div>
+        <div class="version-bar-left">
+          <span id="exportMetaLabel" class="muted-meta" dir="ltr"></span>
+          <button id="compareToggleBtn" type="button" class="btn small" aria-pressed="false" disabled title="مقارنة نسختين جنباً إلى جنب بنفس التوقيت">
+            ⇄ مقارنة قبل / بعد
+          </button>
+        </div>
+      </div>
+
+      <div id="compareControls" class="compare-controls panel" hidden>
+        <label class="compare-picker">
+          <span>قبل (Before)</span>
+          <select id="compareBeforeSelect" aria-label="نسخة قبل"></select>
+        </label>
+        <span class="compare-vs" aria-hidden="true">VS</span>
+        <label class="compare-picker">
+          <span>بعد (After)</span>
+          <select id="compareAfterSelect" aria-label="نسخة بعد"></select>
+        </label>
+        <span class="compare-hint">التشغيل والتقديم متزامن بين النسختين إطار بإطار.</span>
+      </div>
+
+      <div class="player-panel panel">
+        <div id="videoStage" class="video-stage" data-ratio="9:16">
+          <!-- Single Video View with Click-on-Video Pinning -->
+          <div id="singlePlayerWrap" class="single-player-wrap">
+            <div id="frameViewport" class="frame-viewport" data-ratio="9:16">
+              <video id="reviewVideo" playsinline preload="metadata" crossorigin="anonymous"></video>
+              <div id="pinOverlay" class="pin-overlay" role="button" tabindex="0" aria-label="اضغط على الإطار لتحديد نقطة الملاحظة على الفيديو" title="اضغط على أي مكان بالفيديو لإسقاط دبوس ملاحظة">
+                <div id="activeNotePins" class="active-note-pins"></div>
+                <div id="draftPinMarker" class="target-pin draft-pin" hidden>
+                  <span class="pin-ring"></span>
+                  <span class="pin-core"></span>
+                  <span id="draftPinLabel" class="pin-tag" dir="ltr">50%, 50%</span>
+                </div>
+              </div>
+              <div id="pinInstruction" class="pin-instruction">
+                اضغط على أي مكان بالفيديو لتحديد نقطة (X%, Y%)
+              </div>
+            </div>
+          </div>
+
+          <!-- Compare Before vs After View -->
+          <div id="compareWrap" class="compare-wrap" hidden>
+            <div class="compare-pane">
+              <div class="compare-pane-head">
+                <span class="compare-tag before">قبل · Before</span>
+                <span id="compareBeforeLabel" class="muted-meta" dir="ltr"></span>
+              </div>
+              <div class="compare-video-box">
+                <video id="compareBeforeVideo" playsinline preload="metadata" muted></video>
+              </div>
+            </div>
+            <div class="compare-pane">
+              <div class="compare-pane-head">
+                <span class="compare-tag after">بعد · After</span>
+                <span id="compareAfterLabel" class="muted-meta" dir="ltr"></span>
+              </div>
+              <div class="compare-video-box">
+                <video id="compareAfterVideo" playsinline preload="metadata"></video>
+              </div>
+            </div>
+          </div>
+
+          <!-- Empty State when no MP4 exists yet -->
+          <div id="noExportState" class="empty-stage" hidden>
+            <span class="empty-glyph" aria-hidden="true">◎</span>
+            <b>لا توجد نسخة MP4 مصدّرة لهذا الفيديو بعد</b>
+            <p>تگدر تكتب ملاحظاتك على التايملاين أو تصدّر نسخة من الاستوديو حتى تراجعها هنا إطار بإطار.</p>
+            <a id="emptyOpenTimelineBtn" class="btn primary" href="/">فتح بالتايملاين للتصدير</a>
+          </div>
+        </div>
+
+        <!-- Frame-Accurate Transport & Custom Timeline Rail -->
+        <div class="transport-deck">
+          <div class="rail-header">
+            <div class="rail-legend">
+              <span class="legend-item"><i class="dot cat-caption"></i>كابشن</span>
+              <span class="legend-item"><i class="dot cat-card"></i>كارت</span>
+              <span class="legend-item"><i class="dot cat-audio"></i>صوت</span>
+              <span class="legend-item"><i class="dot cat-cut"></i>قص</span>
+              <span class="legend-item"><i class="dot cat-color"></i>ألوان</span>
+              <span class="legend-item"><i class="dot beat-dot"></i>Beat</span>
+            </div>
+            <div class="timecode-group" dir="ltr">
+              <span id="timecodeReadout" class="timecode">00:00.00 / 00:00.00</span>
+              <span id="frameReadout" class="frame-num">F 0</span>
+            </div>
+          </div>
+
+          <div id="timelineRail" class="timeline-rail" dir="ltr" role="slider" tabindex="0" aria-label="شريط وقت المراجعة" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
+            <div class="rail-track">
+              <div id="railClips" class="rail-clips"></div>
+              <div id="railBeats" class="rail-beats"></div>
+              <div id="railProgress" class="rail-progress"></div>
+            </div>
+            <div id="railNotePins" class="rail-note-pins"></div>
+            <div id="railPlayhead" class="rail-playhead">
+              <span class="playhead-cap"></span>
+            </div>
+            <div id="railTooltip" class="rail-tooltip" hidden>00:00.00</div>
+          </div>
+
+          <div class="transport-controls">
+            <div class="transport-buttons" dir="ltr">
+              <button id="stepBackSecBtn" type="button" class="icon-btn" title="رجوع ثانية واحدة (Shift + ←)" aria-label="رجوع ثانية واحدة">−1s</button>
+              <button id="stepBackFrameBtn" type="button" class="icon-btn" title="إطار سابق −0.033s (←)" aria-label="إطار سابق">❮f</button>
+              <button id="playBtn" type="button" class="play-btn" title="تشغيل / إيقاف (Space)" aria-label="تشغيل أو إيقاف">▶</button>
+              <button id="stepFwdFrameBtn" type="button" class="icon-btn" title="إطار تالي +0.033s (→)" aria-label="إطار تالي">f❯</button>
+              <button id="stepFwdSecBtn" type="button" class="icon-btn" title="تقديم ثانية واحدة (Shift + →)" aria-label="تقديم ثانية واحدة">+1s</button>
+            </div>
+
+            <div class="transport-extras">
+              <button id="dropNoteBtn" type="button" class="btn small accent-soft" title="إسقاط ملاحظة عند الثانية الحالية (N)">
+                ＋ ملاحظة عند هذه الثانية <kbd>N</kbd>
+              </button>
+              <select id="speedSelect" class="speed-select" aria-label="سرعة التشغيل" dir="ltr">
+                <option value="0.5">0.5×</option>
+                <option value="1" selected>1×</option>
+                <option value="1.25">1.25×</option>
+                <option value="1.5">1.5×</option>
+              </select>
+              <button id="muteBtn" type="button" class="icon-btn" title="كتم أو تشغيل الصوت" aria-label="كتم الصوت" aria-pressed="false">🔊</button>
+            </div>
+          </div>
+
+          <div class="shortcut-strip">
+            <span><kbd>Space</kbd> تشغيل/إيقاف</span>
+            <span><kbd>←</kbd> <kbd>→</kbd> فريم واحد (0.033s)</span>
+            <span><kbd>Shift</kbd>+<kbd>←/→</kbd> ±1s</span>
+            <span><kbd>N</kbd> ملاحظة جديدة</span>
+            <span><kbd>Esc</kbd> مسح النقطة</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Notes Composer & Open/Resolved Sidebar Column -->
+    <aside class="notes-column" aria-label="الملاحظات والتعديلات">
+      <!-- Composer Card -->
+      <section id="noteComposer" class="composer-card panel" aria-label="إضافة ملاحظة جديدة">
+        <div class="composer-head">
+          <div class="composer-time-wrap">
+            <span class="composer-label">ملاحظة عند</span>
+            <strong id="composerTime" class="tc-chip" dir="ltr">00:00.00</strong>
+          </div>
+          <div class="composer-pin-wrap">
+            <span id="draftPinChip" class="pin-chip" hidden>
+              <span aria-hidden="true">◎</span>
+              <span id="draftPinCoords" dir="ltr">X 50% · Y 50%</span>
+              <button id="clearDraftPinBtn" type="button" class="chip-clear" aria-label="إزالة النقطة">×</button>
+            </span>
+            <span id="draftPinHint" class="pin-hint">اضغط على الفيديو لتحديد نقطة</span>
+          </div>
+        </div>
+
+        <!-- Instant Context Pill -->
+        <div id="contextPill" class="context-pill" aria-live="polite">
+          <div class="context-pill-head">
+            <span class="ctx-dot"></span>
+            <span class="ctx-title">السياق النشط عند هذه اللحظة</span>
+            <span id="ctxClipBadge" class="ctx-tag" dir="ltr"></span>
+          </div>
+          <div id="contextPillBody" class="context-pill-body">
+            <span class="ctx-empty">حرّك المؤشر أو شغّل الفيديو لعرض المقطع والـBeat والكابشن النشط.</span>
+          </div>
+        </div>
+
+        <!-- Category Chips -->
+        <div id="categoryChips" class="category-chips" role="radiogroup" aria-label="تصنيف الملاحظة">
+          <button type="button" class="cat-chip" data-category="caption" role="radio" aria-checked="false">
+            <i class="dot cat-caption"></i>كابشن
+          </button>
+          <button type="button" class="cat-chip" data-category="card" role="radio" aria-checked="false">
+            <i class="dot cat-card"></i>كارت وموشن
+          </button>
+          <button type="button" class="cat-chip" data-category="audio" role="radio" aria-checked="false">
+            <i class="dot cat-audio"></i>صوت وSFX
+          </button>
+          <button type="button" class="cat-chip" data-category="cut" role="radio" aria-checked="false">
+            <i class="dot cat-cut"></i>قص وتوقيت
+          </button>
+          <button type="button" class="cat-chip" data-category="color" role="radio" aria-checked="false">
+            <i class="dot cat-color"></i>ألوان وعزل
+          </button>
+          <button type="button" class="cat-chip active" data-category="general" role="radio" aria-checked="true">
+            <i class="dot cat-general"></i>عام
+          </button>
+        </div>
+
+        <!-- Optional Range (end_t) -->
+        <div class="range-row">
+          <label class="range-toggle">
+            <input id="useRangeToggle" type="checkbox">
+            <span>تحديد مدى زمني (نهاية)</span>
+          </label>
+          <div id="rangeInputs" class="range-inputs" hidden>
+            <input id="composerEndTime" type="number" min="0" step="0.05" dir="ltr" aria-label="وقت النهاية بالثواني" placeholder="0.00">
+            <button id="setEndNowBtn" type="button" class="btn tiny">الوقت الحالي</button>
+          </div>
+        </div>
+
+        <form id="noteForm" class="note-form">
+          <textarea id="noteText" rows="3" maxlength="2000" required placeholder="اكتب ملاحظتك هنا… مثلاً: كبّر الكارت هنا وخفف صوت الموسيقى"></textarea>
+          <div class="note-form-footer">
+            <span class="submit-hint">⌘/Ctrl + Enter للحفظ السريع</span>
+            <button id="submitNoteBtn" type="submit" class="btn primary">＋ حفظ الملاحظة</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Open vs Resolved Notes List -->
+      <section class="notes-feed panel" aria-label="قائمة الملاحظات">
+        <div class="notes-tabs" id="notesFilterTabs" role="tablist">
+          <button type="button" class="tab-btn active" data-filter="open" role="tab" aria-selected="true">
+            المفتوحة <span id="tabOpenCount" class="tab-count">0</span>
+          </button>
+          <button type="button" class="tab-btn" data-filter="resolved" role="tab" aria-selected="false">
+            المنجزة <span id="tabResolvedCount" class="tab-count">0</span>
+          </button>
+          <button type="button" class="tab-btn" data-filter="all" role="tab" aria-selected="false">
+            الكل <span id="tabAllCount" class="tab-count">0</span>
+          </button>
+        </div>
+
+        <div id="notesList" class="notes-list" role="list"></div>
+      </section>
+
+      <!-- Agent Prompt Preview Drawer -->
+      <details id="promptDrawer" class="prompt-drawer panel">
+        <summary>
+          <span>معاينة برومبت الإيجنت الجاهز</span>
+          <button id="copyPromptInlineBtn" type="button" class="btn tiny">نسخ</button>
+        </summary>
+        <pre id="agentPromptPreview" class="prompt-preview" dir="rtl"></pre>
+      </details>
+    </aside>
+  </main>
+
+  <footer class="review-footer">
+    <div class="footer-note">
+      <span class="lock-dot" aria-hidden="true"></span>
+      <span>ملفات المصدر تبقى للقراءة فقط. كل الملاحظات والتصديرات محفوظة محلياً داخل جهازك — لا يوجد نشر خارجي تلقائي.</span>
+    </div>
+    <div class="footer-actions">
+      <button id="footerCopyPromptBtn" type="button" class="btn small">✦ نسخ ملاحظات للذكاء الاصطناعي</button>
+      <a id="footerDownloadBtn" class="btn small" href="#" download aria-disabled="true">↓ تحميل MP4</a>
+      <a id="footerTimelineBtn" class="btn small ghost" href="/">▣ فتح بالتايملاين</a>
+    </div>
+  </footer>
+
+  <!-- Quick Resolution Dialog -->
+  <dialog id="resolveDialog" aria-labelledby="resolveDialogTitle">
+    <form id="resolveForm" method="dialog">
+      <div class="dialog-head">
+        <h2 id="resolveDialogTitle">تأكيد إنجاز الملاحظة</h2>
+        <button id="resolveCancelBtn" type="button" class="icon-btn" aria-label="إغلاق">×</button>
+      </div>
+      <p id="resolveNotePreview" class="dialog-preview"></p>
+      <label class="dialog-field">
+        <span>ملخص التعديل المنفّذ (اختياري)</span>
+        <input id="resolveInput" type="text" maxlength="500" placeholder="مثلاً: كبّرنا الكارت 15% وخففنا الموسيقى -4dB">
+      </label>
+      <div class="dialog-actions">
+        <button id="resolveCloseBtn" type="button" class="btn">إلغاء</button>
+        <button id="resolveConfirmBtn" type="submit" class="btn primary">✓ تأكيد الإنجاز</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="/review.js"></script>
+</body>
+</html>

@@ -4,6 +4,31 @@ from pathlib import Path
 
 PREFIX='SADEQ_RENDER '
 CACHE_LIMIT=8*1024**3
+HDR_TONEMAP_FILTER='format=gbrpf32le,tonemap=hable:desat=0,colorspace=all=bt709:iall=bt2020:fast=1,format=yuv420p'
+
+def stream_rotation(stream):
+    """Extract display rotation in degrees from ffprobe video stream metadata."""
+    if not isinstance(stream,dict):return 0
+    for item in stream.get('side_data_list') or []:
+        if isinstance(item,dict) and item.get('rotation') is not None:
+            try:return int(round(float(item['rotation'])))
+            except (TypeError,ValueError):pass
+    tags=stream.get('tags') or {}
+    if isinstance(tags,dict) and tags.get('rotate') is not None:
+        try:return int(round(float(tags['rotate'])))
+        except (TypeError,ValueError):pass
+    return 0
+
+def display_dimensions(meta):
+    """Return effective display (width, height), swapping coded dimensions for ±90°/270° rotation."""
+    w,h=int(meta['width']),int(meta['height'])
+    if 'coded_width' in meta and 'coded_height' in meta:
+        return w,h
+    rot=meta.get('rotation')
+    if rot is None:rot=stream_rotation(meta)
+    try:angle=int(round(float(rot or 0)))
+    except (TypeError,ValueError):angle=0
+    return (h,w) if abs(angle)%180==90 else (w,h)
 
 def phase(job,name,message):
     now=time.monotonic()
@@ -23,10 +48,14 @@ def finish(job):
 def clip_filter(meta,width,height,fps,pad_tail=False):
     # Fit in the browser at final output size. Never encode/decode upscaled
     # camera frames twice; the final graphics still render at full resolution.
-    w=max(2,min(width,int(meta['width']))//2*2)
-    h=max(2,min(height,int(meta['height']))//2*2)
-    value=f'scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,fps={fps}'
-    return value+(',tpad=stop_mode=clone:stop_duration=0.05' if pad_tail else '')
+    mw,mh=display_dimensions(meta)
+    w=max(2,min(width,mw)//2*2)
+    h=max(2,min(height,mh)//2*2)
+    parts=[f'scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2']
+    if meta.get('hdr'):parts.append(HDR_TONEMAP_FILTER)
+    parts.append(f'setsar=1,fps={fps}')
+    if pad_tail:parts.append('tpad=stop_mode=clone:stop_duration=0.05')
+    return ','.join(parts)
 
 def cached_clip(source,target,cmd,command,timeout,cache,job):
     """Key every media-affecting option; text-only edits reuse immutable clips."""

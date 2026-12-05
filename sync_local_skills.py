@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+"""Safe, idempotent canonical skills symlink synchronizer for Sadeq Studio.
+
+Defaults to `--dry-run` (no filesystem mutations). Pass `--apply` to update
+symlinks under `~/.gemini/config/skills/<skill>` so every Sadeq Studio skill
+in this workspace points cleanly to `<repo>/skills/<skill>`.
+
+Safety guarantees:
+- NEVER deletes unrelated non-Sadeq skills in the target skills directory.
+- NEVER overwrites or deletes a real non-symlink directory/file at a target path.
+- NEVER modifies `~/.config/sadeq-studio/runtime.json` unless `--update-runtime`
+  is explicitly passed alongside `--apply`, keeping Sadeq's live `data/` projects untouched.
+- When `--update-runtime` IS passed, automatically preserves any existing live
+  `data_dir` (if `old_runtime_root/data` has projects and `new_runtime_root/data` is
+  empty, writes `"data_dir": "<old_runtime_root>/data"` explicitly into `runtime.json`
+  unless `--data-dir <path>` overrides it).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import uuid
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parent
+DEFAULT_SOURCE_SKILLS = REPO_ROOT / 'skills'
+DEFAULT_TARGET_SKILLS = Path.home() / '.gemini' / 'config' / 'skills'
+DEFAULT_RUNTIME_JSON = Path.home() / '.config' / 'sadeq-studio' / 'runtime.json'
+
+
+def discover_workspace_skills(source_dir: Path) -> list[Path]:
+    """Return sorted skill directories inside `source_dir` that contain a SKILL.md."""
+    src = Path(source_dir).expanduser().resolve()
+    if not src.is_dir():
+        raise FileNotFoundError(f'Source skills directory not found: {src}')
+    skills = [
+        entry
+        for entry in sorted(src.iterdir(), key=lambda p: p.name)
+        if entry.is_dir() and (entry / 'SKILL.md').is_file()
+    ]
+    return skills
+
+
+def _dir_has_projects(data_dir: Path) -> bool:
+    """Return True if `data_dir` contains at least one Sadeq Studio project directory."""
+    if not data_dir.is_dir():
+        return False
+    try:
+        for entry in data_dir.iterdir():
+            if not entry.is_dir() or entry.name.startswith('.'):
+                continue
+            if (entry / 'project.json').is_file() or (entry / 'PROJECT.md').is_file():
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def sync_skills(
+    *,
+    source_dir: str | Path = DEFAULT_SOURCE_SKILLS,
+    target_dir: str | Path = DEFAULT_TARGET_SKILLS,
+    apply: bool = False,
+    update_runtime: bool = False,
+    runtime_json_path: str | Path = DEFAULT_RUNTIME_JSON,
+    runtime_root: str | Path | None = None,
+    data_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Plan or apply canonical skill symlinks without touching unrelated skills or runtime.json."""
+    src_root = Path(source_dir).expanduser().resolve()
+    dst_root = Path(target_dir).expanduser().resolve()
+    skills = discover_workspace_skills(src_root)
+
+    actions: list[dict[str, Any]] = []
+    counts = {
+        'unchanged': 0,
+        'created': 0,
+        'updated': 0,
+        'skipped_non_symlink': 0,
+    }
+
+    if apply:
+        dst_root.mkdir(parents=True, exist_ok=True)
+
+    for skill_src in skills:
+        name = skill_src.name
+        link_path = dst_root / name
+        desired_target = skill_src.resolve()
+
+        if link_path.is_symlink():
+            current_raw = os.readlink(link_path)
+            current_resolved = Path(current_raw)
+            if not current_resolved.is_absolute():
+                current_resolved = (link_path.parent / current_resolved).resolve()
+            else:
+                current_resolved = current_resolved.resolve()
+
+            if current_resolved == desired_target:
+                counts['unchanged'] += 1
+                actions.append({
+                    'skill': name,
+                    'action': 'unchanged',
+                    'link': str(link_path),
+                    'target': str(desired_target),
+                })
+                continue
+
+            counts['updated'] += 1
+            if apply:
+                # Atomic symlink swap using a temp symlink in the same directory
+                tmp_link = dst_root / f'.{name}.{uuid.uuid4().hex[:8]}.tmp'
+                os.symlink(str(desired_target), str(tmp_link))
+                os.replace(str(tmp_link), str(link_path))
+            actions.append({
+                'skill': name,
+                'action': 'updated' if apply else 'would_update',
+                'link': str(link_path),
+                'previous_target': current_raw,
+                'target': str(desired_target),
+            })
+
+        elif link_path.exists():
+            # Safety rule: NEVER delete or replace an existing non-symlink file/directory
+            counts['skipped_non_symlink'] += 1
+            actions.append({
+                'skill': name,
+                'action': 'skipped_non_symlink',
+                'link': str(link_path),
+                'target': str(desired_target),
+                'reason': 'Target exists and is not a symlink; refusing to overwrite.',
+            })
+
+        else:
+            counts['created'] += 1
+            if apply:
+                os.symlink(str(desired_target), str(link_path))
+            actions.append({
+                'skill': name,
+                'action': 'created' if apply else 'would_create',
+                'link': str(link_path),
+                'target': str(desired_target),
+            })
+
+    # Runtime JSON handling: strictly untouched unless --update-runtime is explicitly passed
+    rt_path = Path(runtime_json_path).expanduser()
+    rt_status: dict[str, Any] = {
+        'path': str(rt_path),
+        'action': 'untouched',
+    }
+    if update_runtime:
+        desired_rt_root = str(Path(runtime_root).expanduser().resolve() if runtime_root else src_root.parent.resolve())
+        existing_cfg: dict[str, Any] = {}
+        if rt_path.is_file():
+            try:
+                loaded = json.loads(rt_path.read_text(encoding='utf-8'))
+                if isinstance(loaded, dict):
+                    existing_cfg = loaded
+            except Exception:
+                existing_cfg = {}
+
+        prev_root = existing_cfg.get('runtime_root')
+        prev_data_dir = existing_cfg.get('data_dir')
+
+        desired_data_dir: str | None = None
+        data_dir_reason: str | None = None
+        if data_dir is not None and str(data_dir).strip():
+            desired_data_dir = str(Path(data_dir).expanduser().resolve())
+            data_dir_reason = 'explicit_override'
+        elif isinstance(prev_data_dir, str) and prev_data_dir.strip():
+            desired_data_dir = prev_data_dir.strip()
+            data_dir_reason = 'preserved_existing_data_dir'
+        elif isinstance(prev_root, str) and prev_root.strip():
+            old_root_path = Path(prev_root).expanduser().resolve()
+            new_root_path = Path(desired_rt_root).resolve()
+            if old_root_path != new_root_path:
+                old_data_path = old_root_path / 'data'
+                new_data_path = new_root_path / 'data'
+                if _dir_has_projects(old_data_path) and not _dir_has_projects(new_data_path):
+                    desired_data_dir = str(old_data_path)
+                    data_dir_reason = 'auto_preserved_old_runtime_data'
+
+        updated_cfg = dict(existing_cfg)
+        updated_cfg['runtime_root'] = desired_rt_root
+        if desired_data_dir:
+            updated_cfg['data_dir'] = desired_data_dir
+
+        if updated_cfg == existing_cfg:
+            rt_status['action'] = 'unchanged'
+            rt_status['runtime_root'] = desired_rt_root
+            if desired_data_dir:
+                rt_status['data_dir'] = desired_data_dir
+        else:
+            rt_status['previous_runtime_root'] = prev_root
+            rt_status['runtime_root'] = desired_rt_root
+            if prev_data_dir is not None:
+                rt_status['previous_data_dir'] = prev_data_dir
+            if desired_data_dir:
+                rt_status['data_dir'] = desired_data_dir
+            if data_dir_reason:
+                rt_status['data_dir_reason'] = data_dir_reason
+            if apply:
+                rt_path.parent.mkdir(parents=True, exist_ok=True)
+                tmp_rt = rt_path.with_name(f'.{rt_path.name}.{uuid.uuid4().hex[:8]}.tmp')
+                serialized = json.dumps(updated_cfg, ensure_ascii=False, indent=2) + '\n'
+                with tmp_rt.open('w', encoding='utf-8') as handle:
+                    handle.write(serialized)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                tmp_rt.replace(rt_path)
+                rt_status['action'] = 'updated'
+            else:
+                rt_status['action'] = 'would_update'
+
+    return {
+        'ok': True,
+        'mode': 'apply' if apply else 'dry_run',
+        'source_dir': str(src_root),
+        'target_dir': str(dst_root),
+        'total_workspace_skills': len(skills),
+        'counts': counts,
+        'actions': actions,
+        'runtime_json': rt_status,
+    }
+
+
+def _print_human(report: dict[str, Any]) -> None:
+    mode_label = 'APPLIED' if report['mode'] == 'apply' else 'DRY-RUN (no changes written)'
+    print(f'Sadeq Studio Canonical Skills Sync [{mode_label}]')
+    print(f'  Source: {report["source_dir"]}')
+    print(f'  Target: {report["target_dir"]}')
+    print(f'  Workspace skills: {report["total_workspace_skills"]}')
+    c = report['counts']
+    print(
+        f'  Summary: unchanged={c["unchanged"]}, updated={c["updated"]}, '
+        f'created={c["created"]}, skipped_non_symlink={c["skipped_non_symlink"]}'
+    )
+    for row in report['actions']:
+        act = row['action']
+        if act == 'unchanged':
+            continue
+        extra = f' (was: {row["previous_target"]})' if 'previous_target' in row else ''
+        reason = f' [{row["reason"]}]' if 'reason' in row else ''
+        print(f'  - {row["skill"]}: {act} -> {row["target"]}{extra}{reason}')
+    rt = report['runtime_json']
+    print(f'  runtime.json: {rt["action"]} ({rt["path"]})')
+    if rt.get('data_dir'):
+        reason = f' [{rt["data_dir_reason"]}]' if rt.get('data_dir_reason') else ''
+        print(f'  data_dir: {rt["data_dir"]}{reason}')
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description='Safely sync ~/.gemini/config/skills/<skill> symlinks to this Sadeq Studio workspace.'
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        '--dry-run',
+        action='store_true',
+        default=True,
+        help='Preview symlink updates without modifying disk (default).',
+    )
+    mode.add_argument(
+        '--apply',
+        action='store_true',
+        default=False,
+        help='Apply symlink creations and updates atomically.',
+    )
+    parser.add_argument(
+        '--source-dir',
+        default=str(DEFAULT_SOURCE_SKILLS),
+        help='Workspace skills directory (default: <repo>/skills).',
+    )
+    parser.add_argument(
+        '--target-dir',
+        default=str(DEFAULT_TARGET_SKILLS),
+        help='Target user skills directory (default: ~/.gemini/config/skills).',
+    )
+    parser.add_argument(
+        '--update-runtime',
+        action='store_true',
+        default=False,
+        help='Explicitly opt in to updating ~/.config/sadeq-studio/runtime.json (off by default).',
+    )
+    parser.add_argument(
+        '--runtime-json',
+        default=str(DEFAULT_RUNTIME_JSON),
+        help='Path to runtime.json (only touched if --update-runtime and --apply are both set).',
+    )
+    parser.add_argument(
+        '--runtime-root',
+        default=None,
+        help='Optional runtime_root path to record when --update-runtime is set (default: parent of --source-dir).',
+    )
+    parser.add_argument(
+        '--data-dir',
+        default=None,
+        help='Explicit data_dir override when --update-runtime is set (otherwise existing live data is preserved automatically).',
+    )
+    parser.add_argument(
+        '--json',
+        action='store_true',
+        default=False,
+        help='Output structured JSON report.',
+    )
+    args = parser.parse_args(argv)
+
+    try:
+        report = sync_skills(
+            source_dir=args.source_dir,
+            target_dir=args.target_dir,
+            apply=bool(args.apply),
+            update_runtime=bool(args.update_runtime),
+            runtime_json_path=args.runtime_json,
+            runtime_root=args.runtime_root,
+            data_dir=args.data_dir,
+        )
+    except (OSError, ValueError) as exc:
+        if args.json:
+            print(json.dumps({'ok': False, 'error': str(exc)}, ensure_ascii=False))
+        else:
+            print(f'Error: {exc}', file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        _print_human(report)
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
