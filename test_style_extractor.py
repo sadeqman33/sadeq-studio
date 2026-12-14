@@ -1,5 +1,5 @@
 """Comprehensive unit & FFmpeg integration tests for Sadeq Studio's
-9 Original Style Packs, Custom Style Pack Persistence, and Reference Video
+12 Original Style Packs, Custom Style Pack Persistence, and Reference Video
 Style Extractor (`style_extractor.py`).
 """
 from __future__ import annotations
@@ -87,14 +87,22 @@ def _sample_transcript() -> dict:
 
 class NewBuiltinStylePacksTests(unittest.TestCase):
     def test_three_new_builtin_packs_schema_fonts_and_compiler_support(self):
-        new_ids = ('hairline-editorial', 'documentary-depth', 'device-showcase')
+        new_ids = (
+            'hairline-editorial',
+            'documentary-depth',
+            'device-showcase',
+            'realestate-speedramp',
+            'walktalk-gold-depth',
+            'luxury-serif-authority',
+        )
         all_ids = [row['id'] for row in sp.list_style_packs()]
-        self.assertEqual(len(all_ids), 9)
+        self.assertEqual(len(all_ids), 12)
         for pid in new_ids:
             self.assertIn(pid, all_ids)
             pack = sp.get_style_pack(pid)
             self.assertFalse(pack['custom'])
             self.assertEqual(pack['origin'], 'builtin')
+            self.assertTrue(pack['respect_brand_memory'])
             # Safe zone & Arabic RTL guardrails
             self.assertGreaterEqual(pack['captions']['safe_y_pct'], 56.0)
             self.assertLessEqual(pack['captions']['safe_y_pct'], 70.0)
@@ -180,6 +188,37 @@ class NewBuiltinStylePacksTests(unittest.TestCase):
         self.assertTrue(out_dev['autoVelocitySfx'])
         self.assertTrue(out_dev['audio_tracks']['autoVelocitySfx'])
 
+        # Compile promoted luxury craft packs (#10-#12) + verify brand override & alias fallback
+        for promoted_id, legacy_alias, expected_transition in (
+            ('realestate-speedramp', 'custom-realestate-speedramp', 'whipLeft'),
+            ('walktalk-gold-depth', 'custom-walktalk-gold-depth', 'lightLeak'),
+            ('luxury-serif-authority', 'custom-luxury-serif-authority', 'rackFocus'),
+        ):
+            self.assertTrue(sp.has_style_pack(promoted_id))
+            self.assertTrue(sp.has_style_pack(legacy_alias))
+            self.assertEqual(sp.get_style_pack(legacy_alias)['id'], promoted_id)
+            spec_p = {
+                'style_pack': promoted_id,
+                'aspect': '9:16',
+                'clips': [
+                    {'id': 'c1', 'asset': 'a1', 'start': 0.0, 'end': 2.5},
+                    {'id': 'c2', 'asset': 'a1', 'start': 2.5, 'end': 5.0},
+                ],
+                'captions': {'enabled': True, 'source': 'aligned_transcript'},
+                'beats': [
+                    {'id': 'dh_p', 'macro': 'depth_hook_title', 'at_clip': 'c1', 'offset': 0.1, 'duration': 2.0, 'headline': 'الفخامة'},
+                    {'id': 'st_p', 'macro': 'glass_stat_card', 'at': 3.0, 'duration': 1.8, 'value': '$980/m²', 'label': 'سعر المتر'},
+                ],
+            }
+            out_p = sc.compile_edit_spec(spec_p, project_memory=brand_mem, aligned_transcripts=transcripts, media_analysis=media_analysis)
+            self.assertEqual(out_p['style_pack'], promoted_id)
+            self.assertEqual(out_p['profile_colors'], ['#10141A', '#E07A3F'])
+            self.assertEqual(out_p['caption_track']['emphasisColor'], '#E07A3F')
+            self.assertEqual(out_p['timeline'][0]['transitionOut']['type'], expected_transition)
+            dh_p = next(l for l in out_p['layers'] if l['type'] == 'depthTitle')
+            self.assertTrue(dh_p['headGap'])
+            self.assertEqual(dh_p['zPlane'], 'behind_subject')
+
 
 class CustomStylePackPersistenceTests(unittest.TestCase):
     def test_save_load_guardrails_corrupt_skip_and_delete_protection(self):
@@ -234,17 +273,18 @@ class CustomStylePackPersistenceTests(unittest.TestCase):
             loaded = sp.load_custom_style_packs(data_dir)
             self.assertEqual(list(loaded.keys()), ['custom-my-custom-pack'])
 
-            # Without data_dir -> only 9 built-ins; with data_dir -> 10 packs
-            self.assertEqual(len(sp.list_style_packs()), 9)
+            # Without data_dir -> only 12 built-ins; with data_dir -> 13 packs
+            self.assertEqual(len(sp.list_style_packs()), 12)
             with_custom = sp.list_style_packs(data_dir=data_dir)
-            self.assertEqual(len(with_custom), 10)
+            self.assertEqual(len(with_custom), 13)
             self.assertIn('custom-my-custom-pack', [p['id'] for p in with_custom])
 
-            # Refuses to overwrite or delete built-in packs
-            with self.assertRaises(ValueError):
-                sp.save_custom_style_pack(data_dir, {**raw_custom, 'id': 'glass-clarity'})
-            with self.assertRaises(ValueError):
-                sp.delete_custom_style_pack(data_dir, 'glass-clarity')
+            # Refuses to overwrite or delete built-in packs (including promoted #10-#12)
+            for protected_id in ('glass-clarity', 'realestate-speedramp', 'walktalk-gold-depth', 'luxury-serif-authority'):
+                with self.assertRaises(ValueError):
+                    sp.save_custom_style_pack(data_dir, {**raw_custom, 'id': protected_id})
+                with self.assertRaises(ValueError):
+                    sp.delete_custom_style_pack(data_dir, protected_id)
             with self.assertRaises(ValueError):
                 sp.delete_custom_style_pack(data_dir, '../escape')
 
@@ -256,7 +296,7 @@ class CustomStylePackPersistenceTests(unittest.TestCase):
             self.assertTrue(sp.delete_custom_style_pack(data_dir, 'custom-my-custom-pack'))
             self.assertFalse(saved_file.exists())
             self.assertFalse(sp.delete_custom_style_pack(data_dir, 'custom-my-custom-pack'))
-            self.assertEqual(len(sp.list_style_packs(data_dir=data_dir)), 9)
+            self.assertEqual(len(sp.list_style_packs(data_dir=data_dir)), 12)
 
 
 class StyleExtractorIntegrationTests(unittest.TestCase):

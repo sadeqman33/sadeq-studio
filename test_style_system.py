@@ -1,5 +1,5 @@
 """Comprehensive unit tests for Sadeq Studio's Dynamic Font Registry,
-Timeline Schema v2, 9 Original Style Packs, and Tier-3 AI Style Compiler.
+Timeline Schema v2, 12 Original Style Packs, and Tier-3 AI Style Compiler.
 """
 from __future__ import annotations
 
@@ -292,9 +292,10 @@ class TimelineV2SchemaTests(unittest.TestCase):
 
 
 class StylePacksTests(unittest.TestCase):
-    def test_all_nine_original_packs_invariants_and_local_fonts(self):
+    def test_all_twelve_original_packs_invariants_and_local_fonts(self):
         listing = sp.list_style_packs()
-        self.assertEqual(len(listing), 9)
+        self.assertEqual(len(listing), 12)
+        self.assertEqual(len(sp.BUILTIN_STYLE_PACKS), 12)
         self.assertEqual(
             [p['id'] for p in listing],
             [
@@ -307,12 +308,25 @@ class StylePacksTests(unittest.TestCase):
                 'hairline-editorial',
                 'documentary-depth',
                 'device-showcase',
+                'realestate-speedramp',
+                'walktalk-gold-depth',
+                'luxury-serif-authority',
             ],
         )
 
-        forbidden_terms = ('figma', 'apple maps', 'ios toggle', 'win95', 'editaclub', 'ali abdaal')
+        forbidden_terms = (
+            'figma', 'apple maps', 'ios toggle', 'win95', 'editaclub', 'ali abdaal',
+            'pinterest', 'dhilal', 'zest', 'huspy', 'damac', 'serhant',
+        )
         for row in listing:
+            raw_def_blob = json.dumps(sp.BUILTIN_STYLE_PACKS[row['id']], ensure_ascii=False).casefold()
+            self.assertNotIn('/users/', raw_def_blob, f'Static pack definition {row["id"]} must not hardcode personal paths')
+            self.assertNotIn('http://', raw_def_blob)
+            self.assertNotIn('https://', raw_def_blob)
             pack = sp.get_style_pack(row['id'])
+            self.assertFalse(pack['custom'])
+            self.assertEqual(pack['origin'], 'builtin')
+            self.assertTrue(pack['respect_brand_memory'])
             # Chest safe zone & right-button clearance
             self.assertGreaterEqual(pack['captions']['safe_y_pct'], 56.0)
             self.assertLessEqual(pack['captions']['safe_y_pct'], 70.0)
@@ -332,10 +346,162 @@ class StylePacksTests(unittest.TestCase):
             # Real local fonts resolved
             self.assertTrue(Path(pack['resolved_fonts']['display']['path']).is_file())
             self.assertTrue(Path(pack['resolved_fonts']['caption']['path']).is_file())
-            # Zero trademarked/copied motifs anywhere in pack payload
+            self.assertTrue(Path(pack['resolved_fonts']['latin']['path']).is_file())
+            # Zero trademarked/copied motifs or private names anywhere in pack payload
             blob = json.dumps(pack, ensure_ascii=False).casefold()
             for term in forbidden_terms:
                 self.assertNotIn(term, blob, f'Pack {row["id"]} must not contain {term!r}')
+
+    def test_promoted_craft_packs_compile_brand_precedence_and_alias_fallback(self):
+        speedramp = sp.get_style_pack('realestate-speedramp')
+        walktalk = sp.get_style_pack('walktalk-gold-depth')
+        serif_auth = sp.get_style_pack('luxury-serif-authority')
+
+        # Sub-Style A / B1 / B2 signature invariants
+        self.assertEqual(speedramp['name_ar'], 'تور عقاري سبيد-رامب')
+        self.assertEqual(speedramp['motion']['target_fps'], 24)
+        self.assertEqual(speedramp['pacing_guardrails']['target_asl_sec'], [1.5, 1.8])
+        self.assertAlmostEqual(speedramp['pacing_guardrails']['climax_asl_sec'], 0.45)
+        self.assertEqual(speedramp['motion']['default_transition']['type'], 'whipLeft')
+        self.assertEqual(speedramp['audio_mix']['target_lufs'], -14.0)
+        for sfx_name in ('whoosh_soft', 'thump_soft', 'riser_soft'):
+            self.assertIn(sfx_name, speedramp['audio_mix']['preferred_sfx'])
+        self.assertEqual(speedramp['palette']['accent_source'], 'pack_default')
+
+        self.assertEqual(walktalk['name_ar'], 'مشي وحوار عمق ذهبي')
+        self.assertEqual(walktalk['pacing_guardrails']['target_asl_sec'], [2.5, 3.2])
+        self.assertEqual(walktalk['palette']['primary_accent'], '#F5E6B8')
+        self.assertEqual(walktalk['palette']['accent_source'], 'pack_default')
+        self.assertEqual(walktalk['captions']['theme'], 'chest_whisper')
+        self.assertAlmostEqual(walktalk['captions']['safe_y_pct'], 63.0)
+        self.assertTrue(walktalk['surface']['head_gap_kashida'])
+        self.assertEqual(walktalk['motion']['default_transition']['type'], 'lightLeak')
+        self.assertEqual(walktalk['motion']['secondary_transition']['type'], 'whipLeft')
+
+        self.assertEqual(serif_auth['name_ar'], 'سلطة تحريرية فاخرة')
+        self.assertEqual(serif_auth['pacing_guardrails']['target_asl_sec'], [2.8, 3.5])
+        self.assertEqual(serif_auth['typography']['display_font'], 'Kufam')
+        self.assertEqual(serif_auth['typography']['caption_font'], 'Cairo')
+        self.assertEqual(serif_auth['typography']['latin_font'], 'Gilda Display')
+        self.assertEqual(serif_auth['captions']['theme'], 'chest_whisper')
+        self.assertEqual(serif_auth['motion']['default_transition']['type'], 'rackFocus')
+        self.assertTrue(serif_auth['surface']['head_gap_kashida'])
+
+        # Strict project-memory brand precedence over promoted pack defaults
+        client_brand = {'profile': {'colors': ['#101820', '#2BB673']}}
+        for pid in ('realestate-speedramp', 'walktalk-gold-depth', 'luxury-serif-authority'):
+            branded = sp.get_style_pack(pid, project_memory=client_brand)
+            self.assertEqual(branded['palette']['accent_source'], 'project_memory')
+            self.assertEqual(branded['palette']['primary_accent'], '#2BB673')
+            self.assertEqual(branded['captions']['emphasisColor'], '#2BB673')
+
+        # Graceful legacy alias fallback when no custom override exists in data_dir
+        with tempfile.TemporaryDirectory() as tmp:
+            empty_data = Path(tmp) / 'empty_data'
+            for legacy_id, canonical_id in sp.LEGACY_STYLE_PACK_ALIASES.items():
+                self.assertTrue(sp.has_style_pack(legacy_id))
+                self.assertTrue(sp.has_style_pack(legacy_id, data_dir=empty_data))
+                resolved = sp.get_style_pack(legacy_id, data_dir=empty_data)
+                self.assertEqual(resolved['id'], canonical_id)
+                self.assertFalse(resolved['custom'])
+                self.assertEqual(resolved['origin'], 'builtin')
+
+            # Custom override on disk still takes precedence over alias fallback when present
+            override_raw = copy.deepcopy(sp.get_style_pack('walktalk-gold-depth'))
+            override_raw['id'] = 'custom-walktalk-gold-depth'
+            override_raw['name_en'] = 'Local Override Walk-and-Talk'
+            sp.save_custom_style_pack(empty_data, override_raw)
+            overridden = sp.get_style_pack('custom-walktalk-gold-depth', data_dir=empty_data)
+            self.assertTrue(overridden['custom'])
+            self.assertEqual(overridden['id'], 'custom-walktalk-gold-depth')
+            self.assertEqual(overridden['name_en'], 'Local Override Walk-and-Talk')
+
+        # Compile ALL 12 built-in packs + legacy alias cleanly through style_compiler.compile_edit_spec()
+        transcripts = _sample_arabic_transcript()
+        media_analysis = {
+            'a_roll_01': {
+                'face_box': {'cx': 50.0, 'cy': 30.0, 'w': 28.0, 'h': 26.0},
+                'head_box': {'detected': True, 'cx': 0.50, 'cy': 0.30, 'width': 0.24, 'height': 0.24},
+            },
+        }
+        for pid in (*sp.STYLE_PACK_IDS, 'custom-walktalk-gold-depth'):
+            spec = {
+                'schema_version': 'sadeq.edit_spec.v1',
+                'style_pack': pid,
+                'aspect': '9:16',
+                'clips': [{'id': 'c1', 'asset': 'a_roll_01', 'start': 0.0, 'end': 6.0}],
+                'captions': {'enabled': True, 'source': 'aligned_transcript', 'emphasis_words': ['غلطة', '80%']},
+                'beats': [
+                    {'id': 'b_hook', 'macro': 'depth_hook_title', 'at_clip': 'c1', 'offset': 0.1, 'duration': 2.2, 'headline': 'الفخامة'},
+                    {'id': 'b_stat', 'macro': 'glass_stat_card', 'at': 3.2, 'duration': 2.2, 'value': '15%', 'label': 'دفعة أولى'},
+                ],
+            }
+            validation = sc.validate_edit_spec(spec)
+            self.assertTrue(validation['ok'], f'validate_edit_spec failed for {pid}: {validation["errors"]}')
+            compiled = sc.compile_edit_spec(
+                spec,
+                project_memory=client_brand,
+                aligned_transcripts=transcripts,
+                media_analysis=media_analysis,
+            )
+            expected_id = sp.LEGACY_STYLE_PACK_ALIASES.get(pid, pid)
+            self.assertEqual(compiled['style_pack'], expected_id)
+            self.assertEqual(compiled['profile_colors'], ['#101820', '#2BB673'])
+            self.assertEqual(compiled['caption_track']['emphasisColor'], '#2BB673')
+            self.assertGreaterEqual(compiled['caption_track']['y'], 56.0)
+            self.assertLessEqual(compiled['caption_track']['y'], 70.0)
+            self.assertGreaterEqual(len(compiled['caption_track']['phrases']), 3)
+            if expected_id in ('realestate-speedramp', 'walktalk-gold-depth', 'luxury-serif-authority'):
+                dh = next(l for l in compiled['layers'] if l['type'] == 'depthTitle')
+                self.assertTrue(dh['headGap'])
+                self.assertEqual(dh['zPlane'], 'behind_subject')
+
+    def test_public_craft_playbook_cleanliness_and_coverage(self):
+        playbook_path = Path(__file__).resolve().parent / 'skills' / 'sadeq-studio' / 'references' / 'craft-playbook.md'
+        self.assertTrue(playbook_path.is_file(), 'Expected craft-playbook.md to ship inside skills/sadeq-studio/references/')
+        content = playbook_path.read_text(encoding='utf-8')
+        line_count = len(content.splitlines())
+        self.assertGreaterEqual(line_count, 120)
+        self.assertLessEqual(line_count, 230)
+
+        # Required craft principles covered
+        for required in (
+            'realestate-speedramp',
+            'walktalk-gold-depth',
+            'luxury-serif-authority',
+            '70 / 20 / 10',
+            'headGap',
+            '56..70%',
+            '<bdi dir="ltr">',
+            'tabular-nums',
+            '180–240ms',
+            '150–320ms',
+            'respect_brand_memory',
+        ):
+            self.assertIn(required, content, f'craft-playbook.md missing required topic {required!r}')
+
+        # Strict public-repo cleanliness: zero personal paths, URLs, handles, or private client/third-party names
+        lowered = content.casefold()
+        for forbidden in (
+            '/users/',
+            '/home/',
+            'c:\\users',
+            'http://',
+            'https://',
+            'pinterest',
+            'dhilal',
+            'zest',
+            'huspy',
+            'damac',
+            'barari',
+            'serhant',
+            'ali abdaal',
+            'editaclub',
+            'figma',
+            'apple maps',
+            'win95',
+        ):
+            self.assertNotIn(forbidden, lowered, f'craft-playbook.md leaked forbidden token {forbidden!r}')
 
     def test_project_memory_brand_color_precedence_and_isolation(self):
         brand_green = {'profile': {'colors': ['#F4F6EE', '#2E7D32']}}

@@ -15,6 +15,9 @@ STYLE_PACKS = [
     ('hairline-editorial', 'خط شعرة تحريري'),
     ('documentary-depth', 'وثائقي عميق'),
     ('device-showcase', 'عرض تطبيقات'),
+    ('realestate-speedramp', 'تور عقاري سبيد-رامب'),
+    ('walktalk-gold-depth', 'مشي وحوار عمق ذهبي'),
+    ('luxury-serif-authority', 'سلطة تحريرية فاخرة'),
 ]
 
 STRUCTURED_CARDS = [
@@ -135,12 +138,52 @@ class FrontendPreviewTests(unittest.TestCase):
         self.assertIn('/review/', self.studio_ui_js)
         self.assertIn('/api/review/', self.studio_ui_js)
 
-        # Task 2: All 9 built-in Style Packs + custom pack badge + Reference Style Extractor modal
+        # Task 2: All 12 built-in Style Packs + custom pack badge + Reference Style Extractor modal
+        self.assertEqual(len(STYLE_PACKS), 12)
         for pack_id, name_ar in STYLE_PACKS:
             self.assertIn(f'data-style-pack="{pack_id}"', self.html)
             self.assertIn(name_ar, self.html)
             self.assertIn(pack_id, self.studio_ui_js)
             self.assertIn(name_ar, self.studio_ui_js)
+
+        # Wave 4B: Fast Reference Link Reverse-Engineering Gateway UI contracts
+        self.assertIn('id="refGatewayBtn"', self.html)
+        self.assertIn('بوابة تقليد رابط', self.html)
+        self.assertIn('id="refGatewayDialog"', self.html)
+        self.assertIn('id="refGatewayForm"', self.html)
+        self.assertIn('id="refGatewayUrl"', self.html)
+        self.assertIn('id="refGatewayPath"', self.html)
+        self.assertIn('id="refGatewayPickFile"', self.html)
+        self.assertIn('id="refGatewayAsset"', self.html)
+        self.assertIn('id="refGatewayName"', self.html)
+        self.assertIn('id="refGatewayRunOcr"', self.html)
+        self.assertIn('id="refGatewayRunAsr"', self.html)
+        self.assertIn('id="refGatewaySavePack"', self.html)
+        self.assertIn('id="runRefAnalyzeBtn"', self.html)
+        self.assertIn('حلّل الرابط بالكامل', self.html)
+        self.assertIn('id="refGatewayHookStrip"', self.html)
+        self.assertIn('id="refGatewayContactSheet"', self.html)
+        self.assertIn('id="refGatewayMetrics"', self.html)
+        self.assertIn('id="refGatewaySwatches"', self.html)
+        self.assertIn('id="refGatewayOcr"', self.html)
+        self.assertIn('id="refGatewaySpeech"', self.html)
+        self.assertIn('id="refGatewayAudioCues"', self.html)
+        self.assertIn('id="refGatewaySummary"', self.html)
+        self.assertIn('id="refGatewaySavedPack"', self.html)
+        self.assertIn('id="refGatewayHistory"', self.html)
+        self.assertIn('id="applyRefStyleBtn"', self.html)
+        self.assertIn('طبّق نفس الستايل على مشروعي الحالي', self.html)
+        self.assertIn('id="copyRefReportBtn"', self.html)
+        self.assertIn('نسخ التقرير للذكاء الاصطناعي', self.html)
+        self.assertIn("'/api/reference-gateway/analyze'", self.studio_ui_js)
+        self.assertIn("'/api/reference-gateway/apply'", self.studio_ui_js)
+        self.assertIn("'/api/reference-gateway/history'", self.studio_ui_js)
+        self.assertIn('#refGatewayBtn', self.studio_ui_css)
+        self.assertIn('#refGatewayDialog', self.studio_ui_css)
+        self.assertIn('#applyRefStyleBtn', self.studio_ui_css)
+        self.assertIn('data-style-pack="realestate-speedramp"', self.studio_ui_css)
+        self.assertIn('data-style-pack="walktalk-gold-depth"', self.studio_ui_css)
+        self.assertIn('data-style-pack="luxury-serif-authority"', self.studio_ui_css)
         self.assertIn('id="extractStyleBtn"', self.html)
         self.assertIn('استخراج ستايل من فيديو', self.html)
         self.assertIn('id="extractStyleDialog"', self.html)
@@ -220,9 +263,9 @@ class FrontendPreviewTests(unittest.TestCase):
         self.assertNotIn('/api/produce', open_fn)
         self.assertNotIn('startVideoJob', open_fn)
         self.assertIn('showModal()', open_fn)
-        # All 9 style pack buttons + extractStyleBtn are explicit type="button" (never form submit)
+        # All 12 style pack buttons + extractStyleBtn are explicit type="button" (never form submit)
         pack_buttons = re.findall(r'<button[^>]+data-style-pack="[^"]+"[^>]*>', self.html)
-        self.assertEqual(len(pack_buttons), 9)
+        self.assertEqual(len(pack_buttons), 12)
         for tag in pack_buttons:
             self.assertIn('type="button"', tag)
         extract_btn_match = re.search(r'<button[^>]+id="extractStyleBtn"[^>]*>', self.html)
@@ -230,6 +273,38 @@ class FrontendPreviewTests(unittest.TestCase):
         self.assertIn('type="button"', extract_btn_match.group(0))
         # Final submit strictly requires creationStep === 2
         self.assertIn('if(creationStep!==2){creationGo(creationStep+1);return}', self.studio_ui_js)
+
+    def test_reference_gateway_pure_dom_and_explicit_click_guard(self):
+        # Verify openRefGatewayDialog never triggers analyze/apply/create automatically
+        m_open = re.search(r'function openRefGatewayDialog\(\)\{[\s\S]*?\n\}', self.studio_ui_js)
+        self.assertIsNotNone(m_open, 'openRefGatewayDialog function must exist in studio_ui.js')
+        open_body = m_open.group(0)
+        self.assertIn('showModal()', open_body)
+        self.assertNotIn('/api/reference-gateway/analyze', open_body)
+        self.assertNotIn('/api/reference-gateway/apply', open_body)
+        self.assertNotIn('/api/create-video', open_body)
+        self.assertNotIn('startVideoJob', open_body)
+
+        # Verify ZERO innerHTML across the entire Reference Gateway block in studio_ui.js
+        m_block = re.search(
+            r'function getSelectedRefGatewayMode\(\)[\s\S]*?async function copyRefGatewayReport\(\)[\s\S]*?\n\}',
+            self.studio_ui_js,
+        )
+        self.assertIsNotNone(m_block, 'Reference Gateway implementation block missing from studio_ui.js')
+        self.assertNotIn('innerHTML', m_block.group(0), 'Reference Gateway UI must use 100% pure DOM creation (ZERO innerHTML)')
+        self.assertNotIn('outerHTML', m_block.group(0))
+        self.assertNotIn('insertAdjacentHTML', m_block.group(0))
+
+        # Verify critical non-submit buttons carry explicit type="button"
+        for btn_id in ('refGatewayBtn', 'applyRefStyleBtn', 'copyRefReportBtn', 'refGatewayPickFile', 'refGatewayRefreshHistory', 'refGatewayClose', 'refGatewayCancel'):
+            m_btn = re.search(rf'<button[^>]+id="{btn_id}"[^>]*>', self.html)
+            self.assertIsNotNone(m_btn, f'Missing button #{btn_id} in index.html')
+            self.assertIn('type="button"', m_btn.group(0), f'Button #{btn_id} must explicitly set type="button"')
+
+        # Verify #runRefAnalyzeBtn is the explicit analyze form submit button
+        m_run = re.search(r'<button[^>]+id="runRefAnalyzeBtn"[^>]*>', self.html)
+        self.assertIsNotNone(m_run)
+        self.assertIn('type="submit"', m_run.group(0))
 
     def test_runtime_preview_behaviors_in_node(self):
         js = r"""
@@ -341,6 +416,7 @@ function makeEl(tag, id = '') {
     },
     set className(v) { classes.clear(); String(v).split(/\s+/).filter(Boolean).forEach(x => classes.add(x)); },
     get className() { return [...classes].join(' '); },
+    get firstElementChild() { return this.children[0] || null; },
     setAttribute(k, v) { attrs[k] = String(v); if (k === 'src') this._src = String(v); },
     getAttribute(k) { return k === 'src' ? (this._src ?? null) : (attrs[k] ?? null); },
     removeAttribute(k) { delete attrs[k]; if (k === 'src') delete this._src; },
@@ -406,6 +482,7 @@ const layerPreview = getEl('layerPreview');
 const captionTrackPreview = getEl('captionTrackPreview');
 const dynamicFonts = getEl('dynamic-fonts');
 const overlay = getEl('overlay');
+getEl('jobProgress').append(makeEl('span'));
 
 const fetchLog = [];
 let statusPayload = {
@@ -449,8 +526,28 @@ let projectPayload = {
 };
 
 const openedUrls = [];
+const clipboardWrites = [];
 let mockCustomPacks = [
   { id: 'custom-fast-ad', name_ar: 'ستايل مرجعي سريع', name_en: 'Fast Ad Ref', summary_ar: 'ستايل مستخرج من فيديو مرجعي', caption_theme: 'frosted_pill', depth_behind_subject: false, custom: true, origin: 'extracted_reference', palette: { brand_primary: '#141820', primary_accent: '#ff6b4a' } },
+];
+let mockRefHistory = [
+  {
+    ref_id: 'prev-pin-001',
+    title: 'جولة فيلا سابقة',
+    name: 'جولة فيلا سابقة',
+    platform: 'pinterest',
+    archetype: 'walktalk-gold-depth',
+    archetype_label_ar: 'مشي وحوار عمق ذهبي (عنوان خلف المتحدث)',
+    style_pack_id: 'walktalk-gold-depth',
+    duration: 22.5,
+    aspect: '9:16',
+    cuts_count: 8,
+    asl_sec: 2.8,
+    bpm: 114,
+    hook_strip_url: '/ref-gateway/prev-pin-001/hook_strip.png',
+    contact_sheet_url: '/ref-gateway/prev-pin-001/contact_sheet.png',
+    summary_ar: 'ملخص تاريخي لرابط سابق.',
+  },
 ];
 
 const intervals = [];
@@ -503,7 +600,7 @@ const sandbox = {
   history: { replaceState(){} },
   location: { search: '' },
   URLSearchParams,
-  navigator: { clipboard: { writeText: async ()=>{} } },
+  navigator: { clipboard: { writeText: async (txt)=>{ clipboardWrites.push(String(txt)); } } },
   setInterval: (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; },
   setTimeout: () => 0,
   requestAnimationFrame: () => 1,
@@ -525,12 +622,138 @@ const sandbox = {
   },
   fetch: async (url, opts) => {
     fetchLog.push({ url, method: opts?.method || 'GET', body: opts?.body || null });
-    if (url === '/api/health') return { ok: true, json: async () => ({ codex: true, ffmpeg: true, font: true, hybrid: true, remotion: true, hyperframes: true, cutout: true, transcription: true, style_packs: 9, review_page: true, export_qa: true, style_extractor: true }) };
+    if (url === '/api/health') return { ok: true, json: async () => ({ codex: true, ffmpeg: true, font: true, hybrid: true, remotion: true, hyperframes: true, cutout: true, transcription: true, style_packs: 12, builtin_style_packs: 12, reference_gateway: true, review_page: true, export_qa: true, style_extractor: true }) };
     if (url === '/api/projects') return { ok: true, json: async () => [{ id: 'aabbccddeeff', name: 'مشروع اختبار', analysis_at: 1 }] };
     if (url === '/api/fonts') return { ok: true, json: async () => ({ fonts: [{ family: 'Cairo', arabic: true, variable: false, weights: [400, 700] }, { family: 'Noto Kufi Arabic', arabic: true, variable: true, weight_range: [100, 900] }] }) };
     if (url.startsWith('/api/status/')) return { ok: true, json: async () => statusPayload };
-    if (url.startsWith('/api/project/')) return { ok: true, json: async () => projectPayload };
+    if (url.startsWith('/api/project/')) return { ok: true, json: async () => ({ ...projectPayload, edit_fingerprint: projectPayload.project.edit_fingerprint }) };
+    if (url.startsWith('/api/video/')) {
+      const aid = url.split('/').pop();
+      return { ok: true, json: async () => ({ record: null, stale: false, source_fingerprint: 'fp_asset_' + aid }) };
+    }
     if (url.startsWith('/api/review/')) return { ok: true, json: async () => ({ ok: true, review: { notes: [{ id: 'rn_1', status: 'open' }, { id: 'rn_2', status: 'open' }] }, agent_brief: { open_count: 2 } }) };
+    if (url === '/api/reference-gateway/history') return { ok: true, json: async () => ({ ok: true, items: mockRefHistory }) };
+    if (url.startsWith('/api/reference-gateway/history/')) {
+      const rid = decodeURIComponent(url.split('/').pop());
+      const found = mockRefHistory.find(x => x.ref_id === rid) || mockRefHistory[0];
+      return { ok: true, json: async () => ({ ok: true, ...found, pacing: { cuts_count: found.cuts_count, asl_sec: found.asl_sec, hook_asl_sec: 1.8 }, audio: { bpm: found.bpm, beat_sync_ratio: 0.72, cut_sync_mode: 'beat_synced', integrated_lufs: -14.8, has_music_bed: true, music_energy_profile: 'speech_dominant_ducked', sfx_events: [{ preset: 'whoosh_soft', at: 1.2 }] } }) };
+    }
+    if (url === '/api/reference-gateway/analyze') {
+      const body = JSON.parse(opts?.body || '{}');
+      const createdPack = body.save_style_pack !== false ? {
+        id: 'custom-ref-villa-88',
+        origin: 'reference_gateway',
+        name_ar: body.name || 'تور عقاري مرجعي',
+        name_en: 'Reference Villa Style',
+        summary_ar: 'ستايل مستخلص من بوابة الرابط',
+        caption_theme: 'one_loud_word',
+        depth_behind_subject: true,
+        custom: true,
+        extracted_palette: { brand_primary: '#0E141B', primary_accent: '#E8C47C' },
+      } : null;
+      if (createdPack && !mockCustomPacks.some(p => p.id === createdPack.id)) mockCustomPacks.push(createdPack);
+      const report = {
+        ok: true,
+        ref_id: 'ref-pin-villa-88',
+        title: body.name || 'Dubai Villa Speed-Ramp <img src=x onerror=alert(1)>',
+        source_type: body.url ? 'pinterest' : 'local',
+        hook_strip_url: '/ref-gateway/ref-pin-villa-88/hook_strip.png',
+        contact_sheet_url: '/ref-gateway/ref-pin-villa-88/contact_sheet.png',
+        video: { duration: 16.4, width: 1080, height: 1920, aspect: '9:16', fps: 24, fps_feel: '24fps cinematic' },
+        pacing: { cuts_count: 9, cuts_per_10s: 5.5, asl_sec: 1.64, hook_asl_sec: 1.35, climax_min_shot_sec: 0.48, pacing_profile: 'high_energy', motion_profile: 'kinetic_snappy' },
+        color: { mood: 'dark_luxury', color_temp: 'warm', p5_hex: '#0B0E14', dominant_surface_hex: '#141B24', accent_hex: '#E8C47C', p95_hex: '#F3EFE6', depth_canvas_suitable: true, headroom_calmness_score: 0.84 },
+        ocr: {
+          available: true,
+          primary_script: 'mixed_bidi',
+          dominant_caption_zone: 'upper_depth',
+          has_hero_scale_contrast: true,
+          text_density_ratio: 0.75,
+          detected_texts: [
+            { text: 'DUBAI VILLA <script>xss()</script>', zone: 'upper_depth', first_timestamp: 0.4, occurrences: 3 },
+            { text: 'خصم 20% الآن', zone: 'chest_caption', first_timestamp: 2.1, occurrences: 2 },
+          ],
+        },
+        audio: {
+          has_audio: true,
+          integrated_lufs: -14.2,
+          true_peak_dbtp: -1.1,
+          bpm: 124,
+          bpm_confidence: 0.89,
+          beat_sync_ratio: 0.88,
+          cut_sync_mode: 'beat_synced',
+          has_music_bed: true,
+          music_energy_profile: 'music_driven_montage',
+          bass_drops: [3.2, 8.4],
+          sfx_events: [
+            { preset: 'riser_soft', at: 0.45 },
+            { preset: 'whoosh_soft', at: 1.90 },
+            { preset: 'thump_soft', at: 3.20 },
+          ],
+          audio_summary_ar: 'صوت متوازن عند -14.2 LUFS مع إيقاع 124 BPM.',
+        },
+        speech: {
+          available: body.run_asr !== false,
+          has_speech: body.run_asr !== false,
+          language: 'ar',
+          word_count: 14,
+          speaking_rate_wps: 2.6,
+          hook_opening_line: 'شوف هذا التصميم الفريد <img src=x onerror=alert(2)>',
+          full_text: 'شوف هذا التصميم الفريد اللي يجمع الفخامة والإضاءة الطبيعية.',
+        },
+        archetype: { archetype: 'realestate-speedramp', label_ar: 'تور عقاري سبيد-رامب (إيقاع سريع متزامن)', confidence: 0.91 },
+        saved_pack: createdPack,
+        clone_blueprint: {
+          archetype: 'realestate-speedramp',
+          style_pack: createdPack ? createdPack.id : 'realestate-speedramp',
+          caption_theme: 'one_loud_word',
+          camera_mode: 'pushIn',
+          transition_mix: { primary: 'whipLeft', secondary: 'lightLeak' },
+          target_asl_sec: 1.64,
+          sfx_cadence: 'high_kinetic',
+          depth_hook_enabled: true,
+          filming_tips_ar: ['اترك أعلى 35% من الكادر فاضي لعنوان العمق.'],
+        },
+        summary_ar: 'تحليل مرجعي كامل\nإيقاع سريع متزامن مع الموسيقى <script>alert(3)</script>',
+        elapsed_ms: 1480,
+      };
+      if (!mockRefHistory.some(x => x.ref_id === report.ref_id)) {
+        mockRefHistory.unshift({
+          ref_id: report.ref_id,
+          title: report.title,
+          platform: report.source_type,
+          archetype: report.archetype.archetype,
+          archetype_label_ar: report.archetype.label_ar,
+          style_pack_id: report.saved_pack?.id || 'realestate-speedramp',
+          cuts_count: report.pacing.cuts_count,
+          asl_sec: report.pacing.asl_sec,
+          bpm: report.audio.bpm,
+          hook_strip_url: report.hook_strip_url,
+          contact_sheet_url: report.contact_sheet_url,
+          summary_ar: report.summary_ar,
+        });
+      }
+      return { ok: true, json: async () => report };
+    }
+    if (url === '/api/reference-gateway/apply') {
+      const body = JSON.parse(opts?.body || '{}');
+      projectPayload.project.style_pack = body.style_pack || 'custom-ref-villa-88';
+      projectPayload.project.edit_fingerprint = 'fp_after_apply_2';
+      projectPayload.project.work_list[0].style_pack = projectPayload.project.style_pack;
+      return {
+        ok: true,
+        json: async () => ({
+          ok: true,
+          work_id: 'w1',
+          work: { id: 'w1', style_pack: projectPayload.project.style_pack, timeline: projectPayload.project.timeline, layers: [] },
+          warnings: [],
+          compiled_ms: 42.5,
+          edit_fingerprint: 'fp_after_apply_2',
+          base_fingerprint: 'fp_after_apply_2',
+          style_pack: projectPayload.project.style_pack,
+          review_url: '/review/aabbccddeeff/w1',
+        }),
+      };
+    }
     if (url.startsWith('/api/style-packs')) {
       const builtins = [
         { id: 'studio-wall-depth', name_ar: 'عمق الجدار', name_en: 'Studio Wall Depth', summary_ar: 'عمق الجدار', caption_theme: 'one_loud_word', depth_behind_subject: true, custom: false, origin: 'builtin' },
@@ -542,6 +765,9 @@ const sandbox = {
         { id: 'hairline-editorial', name_ar: 'خط شعرة تحريري', name_en: 'Hairline Editorial', summary_ar: 'إطار هندسي 1px', caption_theme: 'chest_whisper', depth_behind_subject: false, custom: false, origin: 'builtin' },
         { id: 'documentary-depth', name_ar: 'وثائقي عميق', name_en: 'Documentary Depth', summary_ar: 'عمق وثائقي', caption_theme: 'one_loud_word', depth_behind_subject: true, custom: false, origin: 'builtin' },
         { id: 'device-showcase', name_ar: 'عرض تطبيقات', name_en: 'Device Showcase', summary_ar: 'عرض تطبيقات 3D', caption_theme: 'frosted_pill', depth_behind_subject: false, custom: false, origin: 'builtin' },
+        { id: 'realestate-speedramp', name_ar: 'تور عقاري سبيد-رامب', name_en: 'Real Estate Speed-Ramp Tour', summary_ar: 'تور عقاري سبيد-رامب', caption_theme: 'one_loud_word', depth_behind_subject: true, custom: false, origin: 'builtin', default_palette: { brand_primary: '#0E141B', primary_accent: '#E8C47C' } },
+        { id: 'walktalk-gold-depth', name_ar: 'مشي وحوار عمق ذهبي', name_en: 'Walk-and-Talk Gold Depth', summary_ar: 'مشي وحوار عمق ذهبي', caption_theme: 'chest_whisper', depth_behind_subject: true, custom: false, origin: 'builtin', default_palette: { brand_primary: '#1C1915', primary_accent: '#F5E6B8' } },
+        { id: 'luxury-serif-authority', name_ar: 'سلطة تحريرية فاخرة', name_en: 'Luxury Serif Authority', summary_ar: 'سلطة تحريرية فاخرة', caption_theme: 'chest_whisper', depth_behind_subject: true, custom: false, origin: 'builtin', default_palette: { brand_primary: '#141414', primary_accent: '#D4B475' } },
       ];
       return { ok: true, json: async () => ({ style_packs: [...builtins, ...mockCustomPacks] }) };
     }
@@ -825,11 +1051,11 @@ vm.runInContext(fs.readFileSync('./studio_ui.js', 'utf8'), sandbox, { filename: 
   sandbox.refreshReviewPageButton(projectPayload.project);
   assert.equal(reviewBtn.disabled, false);
 
-  // 11. All 9 built-in + custom extracted Style Packs & Reference Style Extractor modal
+  // 11. All 12 built-in + custom extracted Style Packs & Reference Style Extractor modal
   await sandbox.loadStylePacksForProject('aabbccddeeff');
   const packGrid = getEl('creationStylePacks');
-  assert.equal(packGrid.children.length, 10, 'Should render 9 built-in + 1 custom extracted style pack');
-  for (const reqId of ['hairline-editorial', 'documentary-depth', 'device-showcase', 'custom-fast-ad']) {
+  assert.equal(packGrid.children.length, 13, 'Should render 12 built-in + 1 custom extracted style pack');
+  for (const reqId of ['hairline-editorial', 'documentary-depth', 'device-showcase', 'realestate-speedramp', 'walktalk-gold-depth', 'luxury-serif-authority', 'custom-fast-ad']) {
     assert.ok(packGrid.children.some(c => c.dataset.stylePack === reqId), `Missing rendered pack ${reqId}`);
   }
   const customCard = packGrid.children.find(c => c.dataset.stylePack === 'custom-fast-ad');
@@ -910,6 +1136,125 @@ vm.runInContext(fs.readFileSync('./studio_ui.js', 'utf8'), sandbox, { filename: 
   const failBlackCard = getEl('exportQaChecks').children.find(c => c.dataset.qaCheck === 'black_frames');
   assert.equal(failBlackCard.dataset.qaStatus, 'fail');
   assert.equal(failBlackCard.querySelector('.qa-badge').textContent, 'فشل ✕');
+
+  // 13. Fast Reference Link Reverse-Engineering Gateway: open guard, URL/path/asset analyze, pure-DOM XSS & URL sanitization, history reload, copy AI report, and explicit Apply with all 4 conflict tokens!
+  const refAnalyzeBefore = fetchLog.filter(f => f.url === '/api/reference-gateway/analyze').length;
+  const refApplyBefore = fetchLog.filter(f => f.url === '/api/reference-gateway/apply').length;
+  const createBeforeRef = fetchLog.filter(f => f.url === '/api/create-video').length;
+
+  // Opening #refGatewayDialog MUST ONLY load history — NEVER auto-analyze or auto-apply!
+  sandbox.openRefGatewayDialog();
+  await new Promise(r => setImmediate(r));
+  assert.equal(getEl('refGatewayDialog').open, true);
+  assert.equal(getEl('refGatewayAsset').children.length, 2);
+  assert.equal(fetchLog.filter(f => f.url === '/api/reference-gateway/analyze').length, refAnalyzeBefore, 'openRefGatewayDialog MUST NEVER auto-analyze');
+  assert.equal(fetchLog.filter(f => f.url === '/api/reference-gateway/apply').length, refApplyBefore, 'openRefGatewayDialog MUST NEVER auto-apply');
+  assert.equal(fetchLog.filter(f => f.url === '/api/create-video').length, createBeforeRef);
+  assert.equal(getEl('refGatewayHistory').children.length, 1, 'History list must render previous analyzed link');
+
+  // Clicking a history item reloads it cleanly WITHOUT calling analyze or apply!
+  getEl('refGatewayHistory').children[0].onclick();
+  await new Promise(r => setImmediate(r));
+  assert.equal(getEl('refGatewayResult').hidden, false);
+  assert.equal(getEl('refGatewayResultTitle').textContent, 'جولة فيلا سابقة');
+  assert.match(getEl('refGatewayHookStrip').src, /\/ref-gateway\/prev-pin-001\/hook_strip\.png\?t=\d+/);
+  assert.equal(fetchLog.filter(f => f.url === '/api/reference-gateway/analyze').length, refAnalyzeBefore);
+  assert.equal(fetchLog.filter(f => f.url === '/api/reference-gateway/apply').length, refApplyBefore);
+
+  // Strict URL sanitizer rejects javascript:, data:, external http(s):, and path traversal!
+  assert.equal(sandbox.safeRefGatewayAssetUrl('javascript:alert(1)'), '');
+  assert.equal(sandbox.safeRefGatewayAssetUrl('data:image/svg+xml,<svg onload=1>'), '');
+  assert.equal(sandbox.safeRefGatewayAssetUrl('https://evil.example/hook_strip.png'), '');
+  assert.equal(sandbox.safeRefGatewayAssetUrl('/ref-gateway/../../etc/passwd.png'), '');
+  assert.equal(sandbox.safeRefGatewayAssetUrl('/ref-gateway/ref-pin-villa-88/hook_strip.png'), '/ref-gateway/ref-pin-villa-88/hook_strip.png');
+  sandbox.renderRefGatewayResult({ ref_id: 'bad-url-test', title: 'Bad URL', hook_strip_url: 'javascript:alert(1)', contact_sheet_url: 'https://evil.test/x.png' });
+  assert.equal(getEl('refGatewayHookStripWrap').hidden, true, 'Malicious hook_strip_url must stay hidden');
+  assert.equal(getEl('refGatewayHookStrip').src, '', 'Malicious hook_strip_url must NOT be assigned to img.src');
+  assert.equal(getEl('refGatewayContactSheetWrap').hidden, true, 'External contact_sheet_url must stay hidden');
+
+  // Analyze public URL via #runRefAnalyzeBtn (POST /api/reference-gateway/analyze)
+  sandbox.syncRefGatewaySourceMode('url');
+  getEl('refGatewayUrl').value = 'https://pin.it/example123';
+  getEl('refGatewayName').value = 'تور فيلا سريع';
+  getEl('refGatewayRunOcr').checked = true;
+  getEl('refGatewayRunAsr').checked = true;
+  getEl('refGatewaySavePack').checked = true;
+  getEl('refGatewayRespectBrand').checked = true;
+  const refRes = await sandbox.runRefGatewayAnalyze({ preventDefault() {} });
+  assert.ok(refRes && refRes.ok);
+  const lastRefAnalyze = fetchLog.filter(f => f.url === '/api/reference-gateway/analyze').at(-1);
+  assert.deepEqual(JSON.parse(lastRefAnalyze.body), {
+    run_ocr: true,
+    run_audio_dsp: true,
+    run_asr: true,
+    save_style_pack: true,
+    respect_brand_memory: true,
+    name: 'تور فيلا سريع',
+    url: 'https://pin.it/example123',
+  });
+  // Still ZERO apply calls after analyze!
+  assert.equal(fetchLog.filter(f => f.url === '/api/reference-gateway/apply').length, refApplyBefore, 'Analyze MUST NEVER auto-apply to project');
+
+  // Dashboard populated cleanly via pure DOM with ZERO XSS DOM nodes!
+  assert.match(getEl('refGatewayHookStrip').src, /\/ref-gateway\/ref-pin-villa-88\/hook_strip\.png\?t=\d+/);
+  assert.match(getEl('refGatewayContactSheet').src, /\/ref-gateway\/ref-pin-villa-88\/contact_sheet\.png\?t=\d+/);
+  assert.equal(getEl('refGatewayMetrics').children.length, 8, 'Forensic metrics bar must render all 8 KPI cards');
+  assert.equal(getEl('refGatewaySwatches').children.length, 4, 'Color swatches must render P5, surface, accent, P95');
+  assert.equal(getEl('refGatewaySavedPack').hidden, false);
+  assert.match(getEl('refGatewaySavedPack').textContent, /custom-ref-villa-88/);
+  assert.equal(getEl('refGatewayOcr').querySelectorAll('script').length, 0, 'XSS <script> in OCR text must NEVER become DOM <script>');
+  assert.equal(getEl('refGatewaySpeech').querySelectorAll('img').length, 0, 'XSS <img> in spoken hook must NEVER become DOM <img>');
+  assert.equal(getEl('refGatewaySummary').querySelectorAll('script').length, 0, 'XSS <script> in summary_ar must NEVER become DOM <script>');
+  assert.ok(getEl('refGatewayOcr').textContent.includes('DUBAI VILLA'));
+  assert.ok(getEl('refGatewaySpeech').textContent.includes('شوف هذا التصميم الفريد'));
+  assert.ok(getEl('refGatewayAudioCues').textContent.includes('1.90s'));
+  assert.ok(packGrid.children.some(c => c.dataset.stylePack === 'custom-ref-villa-88'), 'Saved gateway pack must appear in Style Pack picker');
+  const gwPackCard = packGrid.children.find(c => c.dataset.stylePack === 'custom-ref-villa-88');
+  assert.equal(gwPackCard.querySelector('.sp-origin-badge').textContent, 'من رابط');
+
+  // Copy forensic report for AI writes structured text to clipboard
+  const copiedText = await sandbox.copyRefGatewayReport();
+  assert.ok(copiedText.includes('ref-pin-villa-88'));
+  assert.ok(copiedText.includes('realestate-speedramp'));
+  assert.ok(clipboardWrites.length >= 1 && clipboardWrites.at(-1).includes('Reference Link Forensic Report'));
+
+  // Verify local file path and project asset source modes also send exact payloads & localize 'local' to Arabic
+  sandbox.syncRefGatewaySourceMode('path');
+  getEl('refGatewayPath').value = '/tmp/local-ref.mp4';
+  await sandbox.runRefGatewayAnalyze({ preventDefault() {} });
+  assert.equal(JSON.parse(fetchLog.filter(f => f.url === '/api/reference-gateway/analyze').at(-1).body).video_path, '/tmp/local-ref.mp4');
+  assert.ok(getEl('refGatewayResultMeta').textContent.includes('ملف محلي'), 'source_type="local" must localize to Arabic ملف محلي');
+  assert.ok(!/\blocal\b/i.test(getEl('refGatewayResultMeta').textContent), 'Result meta must not leak literal English "local"');
+
+  sandbox.syncRefGatewaySourceMode('asset');
+  getEl('refGatewayAsset').value = 'a2';
+  await sandbox.runRefGatewayAnalyze({ preventDefault() {} });
+  const assetAnalyzeBody = JSON.parse(fetchLog.filter(f => f.url === '/api/reference-gateway/analyze').at(-1).body);
+  assert.equal(assetAnalyzeBody.project_id, 'aabbccddeeff');
+  assert.equal(assetAnalyzeBody.asset_id, 'a2');
+
+  // Explicit click on #applyRefStyleBtn fetches fresh conflict tokens & calls POST /api/reference-gateway/apply (omitting redundant style_pack when ref_id is present) + reloads timeline!
+  vm.runInContext('chosen.clear(); chosen.add("a1"); chosen.add("a2");', sandbox);
+  getEl('refGatewayApplyHeadline').value = 'عنوان مشروعي الحقيقي';
+  getEl('refGatewayApplyKicker').value = '2026';
+  const applyRes = await sandbox.applyRefGatewayStyle({ preventDefault() {} });
+  assert.ok(applyRes && applyRes.ok);
+  const lastApply = fetchLog.filter(f => f.url === '/api/reference-gateway/apply').at(-1);
+  assert.deepEqual(JSON.parse(lastApply.body), {
+    project_id: 'aabbccddeeff',
+    ref_id: 'ref-pin-villa-88',
+    asset_ids: ['a1', 'a2'],
+    work_id: 'w1',
+    memory_revision: 3,
+    base_fingerprint: 'fp1',
+    asset_fingerprints: { a1: 'fp_asset_a1', a2: 'fp_asset_a2' },
+    aspect: '16:9',
+    custom_headline: 'عنوان مشروعي الحقيقي',
+    custom_kicker: '2026',
+  });
+  assert.equal(getEl('refGatewayDialog').open, false, 'Dialog should close after successful apply');
+  assert.match(getEl('toast').textContent, /تم تطبيق الستايل/);
+  assert.equal(getEl('activeStylePackBadge').dataset.stylePack, 'custom-ref-villa-88');
 
   console.log('ALL_NODE_PREVIEW_TESTS_OK');
 })().catch(err => {

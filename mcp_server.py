@@ -29,6 +29,9 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+import env_loader
+env_loader.load_dotenv()
+
 import otio_export
 
 try:
@@ -44,7 +47,7 @@ except Exception:
 ROOT = Path(__file__).resolve().parent
 DEFAULT_RUNTIME_JSON = Path.home() / '.config' / 'sadeq-studio' / 'runtime.json'
 SERVER_NAME = 'sadeq-studio'
-SERVER_VERSION = '1.1.0'
+SERVER_VERSION = '1.3.0'
 SUPPORTED_PROTOCOL_VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')
 DEFAULT_PROTOCOL_VERSION = '2024-11-05'
 DEFAULT_STUDIO_URL = 'http://127.0.0.1:8794'
@@ -218,7 +221,7 @@ class LoopbackStudioClient:
 
 
 # ---------------------------------------------------------------------------
-# MCP Tool Definitions (17 Typed Tools)
+# MCP Tool Definitions (23 Typed Tools)
 # ---------------------------------------------------------------------------
 
 TOOLS: list[dict[str, Any]] = [
@@ -300,10 +303,11 @@ TOOLS: list[dict[str, Any]] = [
     {
         'name': 'list_style_packs',
         'description': (
-            'List all 9 built-in Arabic+English Sadeq Studio Style Packs '
+            'List all 12 built-in Arabic+English Sadeq Studio Style Packs '
             '(studio-wall-depth, editorial-spotlight, podcast-rhythm, glass-clarity, '
-            'lounge-prestige, tactile-story, hairline-editorial, documentary-depth, device-showcase) '
-            'plus any custom user-extracted packs saved under <data_dir>/style-packs/, '
+            'lounge-prestige, tactile-story, hairline-editorial, documentary-depth, '
+            'device-showcase, realestate-speedramp, walktalk-gold-depth, luxury-serif-authority) '
+            'plus any custom user-extracted or Reference Gateway packs saved under <data_dir>/style-packs/, '
             'optionally tailored to a project memory palette.'
         ),
         'inputSchema': {
@@ -790,6 +794,398 @@ TOOLS: list[dict[str, Any]] = [
             'additionalProperties': False,
         },
     },
+    {
+        'name': 'elevenlabs_status',
+        'description': (
+            'Check ElevenLabs integration readiness on the local Sadeq Studio server via '
+            'GET /api/elevenlabs/status (reports configured boolean, @elevenlabs/elevenlabs-js SDK '
+            'availability/version, default models, and hosted MCP URL without ever exposing ELEVENLABS_API_KEY).'
+        ),
+        'inputSchema': {
+            'type': 'object',
+            'properties': {},
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'elevenlabs_list_voices',
+        'description': (
+            'List available ElevenLabs voices via GET /api/elevenlabs/voices with optional '
+            'category (e.g. "premade") and search filters.'
+        ),
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'category': {
+                    'type': 'string',
+                    'description': 'Optional voice category filter (e.g. "premade", "cloned", "generated").',
+                },
+                'search': {
+                    'type': 'string',
+                    'description': 'Optional case-insensitive substring filter over voice name, description, and labels.',
+                },
+            },
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'elevenlabs_generate_voiceover',
+        'description': (
+            'Generate an ElevenLabs TTS voiceover via POST /api/elevenlabs/tts (defaults to model '
+            'eleven_v4 and pre-made voice George JBFqnCBsd6RMkjVDRZzb), save strictly under '
+            '<SADEQ_DATA_DIR>/<project_id>/voiceovers/, import into voiceover.py (48kHz WAV), '
+            'and optionally attach to the active work.'
+        ),
+        'inputSchema': {
+            'type': 'object',
+            'required': ['project_id', 'text'],
+            'properties': {
+                'project_id': {
+                    'type': 'string',
+                    'description': 'Project ID (12-char hex) or unique project name.',
+                },
+                'text': {
+                    'type': 'string',
+                    'description': 'Voiceover script text to synthesize (1..5000 characters).',
+                },
+                'voice_id': {
+                    'type': 'string',
+                    'description': 'ElevenLabs voice ID (default: JBFqnCBsd6RMkjVDRZzb — George).',
+                },
+                'model_id': {
+                    'type': 'string',
+                    'description': 'ElevenLabs TTS model ID (default: eleven_v4).',
+                },
+                'language_code': {
+                    'type': 'string',
+                    'description': 'Optional ISO 639-1 language code (e.g. "ar", "en"; ignored on eleven_multilingual_v2).',
+                },
+                'stability': {
+                    'type': 'number',
+                    'description': 'Optional voice stability (0.0..1.0).',
+                },
+                'similarity_boost': {
+                    'type': 'number',
+                    'description': 'Optional voice similarity boost (0.0..1.0).',
+                },
+                'output_format': {
+                    'type': 'string',
+                    'description': 'Optional ElevenLabs output format (default: mp3_44100_128).',
+                },
+                'apply_text_normalization': {
+                    'type': 'string',
+                    'enum': ['auto', 'on', 'off'],
+                    'description': 'Optional text normalization mode ("auto", "on", or "off").',
+                },
+                'attach': {
+                    'type': 'boolean',
+                    'description': 'Attach generated voiceover to the active work immediately (default: true).',
+                },
+                'offset': {
+                    'type': 'number',
+                    'description': 'Optional timeline start offset in seconds when attaching.',
+                },
+                'gain': {
+                    'type': 'number',
+                    'description': 'Optional voiceover gain (0.0..1.0) when attaching.',
+                },
+                'original_gain': {
+                    'type': 'number',
+                    'description': 'Optional original footage audio gain (0.0..1.0) when attaching.',
+                },
+                'work_id': {
+                    'type': 'string',
+                    'description': 'Optional active work ID conflict guard.',
+                },
+                'base_fingerprint': {
+                    'type': 'string',
+                    'description': 'Optional edit fingerprint conflict guard.',
+                },
+            },
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'elevenlabs_generate_sfx',
+        'description': (
+            'Generate an ElevenLabs sound effect via POST /api/elevenlabs/sfx (defaults to model '
+            'eleven_text_to_sound_v3), save strictly under <SADEQ_DATA_DIR>/<project_id>/sfx/, '
+            'and optionally append to the active work Timeline v2 audio_tracks.sfx.'
+        ),
+        'inputSchema': {
+            'type': 'object',
+            'required': ['project_id', 'prompt'],
+            'properties': {
+                'project_id': {
+                    'type': 'string',
+                    'description': 'Project ID (12-char hex) or unique project name.',
+                },
+                'prompt': {
+                    'type': 'string',
+                    'description': 'Text description of the desired sound effect (1..2000 characters).',
+                },
+                'duration_seconds': {
+                    'type': 'number',
+                    'description': 'Optional target duration in seconds (0.5..30.0; omit for auto).',
+                },
+                'prompt_influence': {
+                    'type': 'number',
+                    'description': 'Optional prompt adherence (0.0..1.0; default ~0.3).',
+                },
+                'loop': {
+                    'type': 'boolean',
+                    'description': 'Generate a seamlessly looping sound effect (default: false).',
+                },
+                'model_id': {
+                    'type': 'string',
+                    'description': 'ElevenLabs SFX model ID (default: eleven_text_to_sound_v3).',
+                },
+                'output_format': {
+                    'type': 'string',
+                    'description': 'Optional ElevenLabs output format (default: mp3_44100_128).',
+                },
+                'attach': {
+                    'type': 'boolean',
+                    'description': 'Append generated SFX to active work audio_tracks.sfx (default: true).',
+                },
+                'at': {
+                    'type': 'number',
+                    'description': 'Timeline placement timestamp in seconds when attaching (default: 0.0).',
+                },
+                'volume_db': {
+                    'type': 'number',
+                    'description': 'Mix level in dBFS (-40.0..0.0; default: -20.0).',
+                },
+                'pitch_jitter': {
+                    'type': 'number',
+                    'description': 'Optional pitch variance ratio (0.0..0.15; default: 0.0).',
+                },
+                'sfx_id': {
+                    'type': 'string',
+                    'description': 'Optional safe SFX identifier (alphanumeric/underscore/hyphen).',
+                },
+                'work_id': {
+                    'type': 'string',
+                    'description': 'Optional active work ID conflict guard.',
+                },
+                'base_fingerprint': {
+                    'type': 'string',
+                    'description': 'Optional edit fingerprint conflict guard.',
+                },
+            },
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'analyze_reference_link',
+        'description': (
+            'Run the fast 7-layer Reference Link Reverse-Engineering Gateway via '
+            'POST /api/reference-gateway/analyze on a public unauthenticated URL '
+            '(Pinterest pin.it/pinterest.com, YouTube/Shorts, Vimeo, direct MP4/MOV), '
+            'local read-only video_path, or project_id+asset_id. Returns all 7 forensic layers '
+            '(video/pacing/cuts, color/mood/headroom, Apple Vision Arabic+English OCR, local audio '
+            'LUFS/BPM/beat-sync/SFX forensics, optional Whisper speech/prosody, archetype & saved '
+            'Custom Style Pack, clone_blueprint + Arabic summary_ar) plus local hook_strip_path '
+            '(0-6s @ 2fps) and contact_sheet_path PNGs for direct frame inspection. '
+            'Never bypasses login/paywalls/CAPTCHAs; source media stays strictly read-only.'
+        ),
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'url': {
+                    'type': 'string',
+                    'description': (
+                        'Optional public unauthenticated http(s) reference video URL '
+                        '(Pinterest pin.it/pinterest.com/pin/, YouTube/Shorts, Vimeo, or direct .mp4/.mov).'
+                    ),
+                },
+                'video_path': {
+                    'type': 'string',
+                    'description': 'Optional local absolute path to a reference video file (read-only).',
+                },
+                'project_id': {
+                    'type': 'string',
+                    'description': 'Optional project ID (12-char hex) or unique project name (paired with asset_id).',
+                },
+                'asset_id': {
+                    'type': 'string',
+                    'description': 'Optional video asset ID inside project_id to analyze as reference.',
+                },
+                'name': {
+                    'type': 'string',
+                    'description': 'Optional human-readable Arabic or English name for the reference and synthesized Style Pack.',
+                },
+                'pack_id': {
+                    'type': 'string',
+                    'description': 'Optional custom Style Pack slug (sanitized to custom-<slug>; built-in IDs protected).',
+                },
+                'run_ocr': {
+                    'type': 'boolean',
+                    'default': True,
+                    'description': 'Run native Apple Vision Arabic+English on-screen text OCR (default true).',
+                },
+                'run_audio_dsp': {
+                    'type': 'boolean',
+                    'default': True,
+                    'description': 'Run local audio forensics for LUFS, BPM, beat-sync, music bed, bass drops, and SFX cues (default true).',
+                },
+                'run_asr': {
+                    'type': 'boolean',
+                    'default': True,
+                    'description': 'Run local Whisper speech transcription & prosody analysis when .venv-asr is available (default true).',
+                },
+                'save_style_pack': {
+                    'type': 'boolean',
+                    'default': True,
+                    'description': 'Synthesize and persist a reusable Custom Style Pack under <data_dir>/style-packs/ (default true).',
+                },
+                'respect_brand_memory': {
+                    'type': 'boolean',
+                    'default': True,
+                    'description': 'Preserve per-project brand palette precedence over extracted reference colors (default true).',
+                },
+                'keep_video': {
+                    'type': 'boolean',
+                    'default': False,
+                    'description': 'Keep a local cached copy of the reference video under .render-cache/reference-gateway/<ref_id>/source_ref.mp4 so verify_reference_parity can later run closed-loop visual & motion diff verification (default false).',
+                },
+            },
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'apply_reference_style',
+        'description': (
+            'Compile an analyzed reference\'s editing DNA (ref_id from analyze_reference_link or '
+            'explicit style_pack) onto a Sadeq Studio project\'s OWN real footage and aligned transcripts '
+            'via POST /api/reference-gateway/apply into a 100% editable Timeline v2 work. '
+            'Enforces all 4 conflict tokens (work_id, memory_revision, base_fingerprint, asset_fingerprints), '
+            'preserves manual locked: true layers and project-memory brand colors, mirrors '
+            'base_fingerprint <-> edit_fingerprint, and NEVER copies reference speech, footage, or claims.'
+        ),
+        'inputSchema': {
+            'type': 'object',
+            'required': [
+                'project_id',
+                'asset_ids',
+                'memory_revision',
+                'base_fingerprint',
+                'asset_fingerprints',
+            ],
+            'properties': {
+                'project_id': {
+                    'type': 'string',
+                    'description': 'Project ID (12-char hex) or unique project name.',
+                },
+                'ref_id': {
+                    'type': 'string',
+                    'description': 'Analyzed reference ID returned by analyze_reference_link (provide ref_id or style_pack).',
+                },
+                'style_pack': {
+                    'type': 'string',
+                    'description': 'Optional built-in or custom Style Pack ID override/fallback.',
+                },
+                'asset_ids': {
+                    'type': 'array',
+                    'minItems': 1,
+                    'maxItems': 12,
+                    'items': {'type': 'string'},
+                    'description': 'User project asset IDs (1..12) to compile using the reference editing rhythm and style.',
+                },
+                'work_id': {
+                    'type': 'string',
+                    'description': 'Omit to create a NEW independent work; supply exact open work_id to revise preserving locked layers.',
+                },
+                'memory_revision': {
+                    'type': 'integer',
+                    'description': 'Exact memory_revision conflict token from get_work_context.',
+                },
+                'base_fingerprint': {
+                    'type': 'string',
+                    'description': 'Exact base_fingerprint conflict token from get_work_context.',
+                },
+                'asset_fingerprints': {
+                    'type': 'object',
+                    'additionalProperties': {'type': 'string'},
+                    'description': 'Exact asset_fingerprints conflict map from get_work_context.',
+                },
+                'aspect': {
+                    'type': 'string',
+                    'enum': ['9:16', '16:9'],
+                    'default': '9:16',
+                    'description': 'Target canvas aspect ratio ("9:16" or "16:9").',
+                },
+                'custom_headline': {
+                    'type': 'string',
+                    'maxLength': 64,
+                    'description': 'Optional grounded Arabic/English opening headline override (never copied from reference).',
+                },
+                'custom_kicker': {
+                    'type': 'string',
+                    'maxLength': 40,
+                    'description': 'Optional short kicker text above the opening headline.',
+                },
+            },
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'verify_reference_parity',
+        'description': (
+            'Run Sadeq Studio\'s native closed-loop Motion, Easing & Audio/SFX Parity verification '
+            'comparing a reference video (ref_id or reference_path) against a rendered Sadeq Studio '
+            'export (project_id/work_id or clone_path) via POST /api/reference-gateway/verify-parity. '
+            'Measures temporal motion-rhythm similarity, sub-frame timing lag (ms), easing/spring '
+            'burst profiles (snap_cut, easeOutCubic, easeInOut_bell, spring_overshoot), audio/SFX '
+            'envelope sync, luminance-arc match, blurred structural similarity, pinpointed Arabic '
+            'drift suggestions, and generates a 3-row REF | CLONE | DIFF visual proof sheet PNG '
+            'under <data_dir>/.render-cache/ (source media strictly read-only).'
+        ),
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'ref_id': {
+                    'type': 'string',
+                    'description': 'Analyzed reference ID from analyze_reference_link (kept video or local source path).',
+                },
+                'reference_path': {
+                    'type': 'string',
+                    'description': 'Optional absolute local path to the reference video (read-only).',
+                },
+                'clone_path': {
+                    'type': 'string',
+                    'description': 'Optional absolute local path to the rendered clone/export MP4 (read-only).',
+                },
+                'project_id': {
+                    'type': 'string',
+                    'description': 'Optional Sadeq Studio project ID or unique name (resolves latest exported MP4 when clone_path is omitted).',
+                },
+                'work_id': {
+                    'type': 'string',
+                    'description': 'Optional work ID inside project_id to select that work\'s latest export.',
+                },
+                'export_version': {
+                    'type': 'string',
+                    'description': 'Optional specific export version (e.g. v3) inside project_id.',
+                },
+                'sample_fps': {
+                    'type': 'number',
+                    'minimum': 4,
+                    'maximum': 20,
+                    'default': 10,
+                    'description': 'Temporal sampling rate in fps for motion/easing curve extraction (4..20, default 10).',
+                },
+                'sheet_frames': {
+                    'type': 'integer',
+                    'minimum': 4,
+                    'maximum': 12,
+                    'default': 8,
+                    'description': 'Number of comparison columns in the 3-row REF|CLONE|DIFF proof sheet (4..12, default 8).',
+                },
+            },
+            'additionalProperties': False,
+        },
+    },
 ]
 
 
@@ -857,7 +1253,7 @@ def _extract_safe_zones(record: dict[str, Any] | None) -> dict[str, Any]:
 
 
 class SadeqStudioMCPServer:
-    """MCP JSON-RPC 2.0 server dispatching 17 tools to local loopback Sadeq Studio."""
+    """MCP JSON-RPC 2.0 server dispatching 23 tools to local loopback Sadeq Studio."""
 
     def __init__(
         self,
@@ -1631,6 +2027,259 @@ class SadeqStudioMCPServer:
         out.setdefault('asset_id', aid)
         return out
 
+    def _tool_elevenlabs_status(self, _args: dict[str, Any]) -> dict[str, Any]:
+        res = self.client.get('/api/elevenlabs/status', timeout=20.0)
+        if not isinstance(res, dict):
+            return {'ok': True, 'result': res}
+        out = dict(res)
+        out.setdefault('ok', True)
+        return out
+
+    def _tool_elevenlabs_list_voices(self, args: dict[str, Any]) -> dict[str, Any]:
+        qs: dict[str, str] = {}
+        if args.get('category') is not None and str(args['category']).strip():
+            qs['category'] = str(args['category']).strip()
+        if args.get('search') is not None and str(args['search']).strip():
+            qs['search'] = str(args['search']).strip()
+        path = '/api/elevenlabs/voices'
+        if qs:
+            path += '?' + urllib.parse.urlencode(qs)
+        res = self.client.get(path, timeout=45.0)
+        if not isinstance(res, dict):
+            return {'ok': True, 'voices': [], 'result': res}
+        out = dict(res)
+        out.setdefault('ok', True)
+        return out
+
+    def _tool_elevenlabs_generate_voiceover(self, args: dict[str, Any]) -> dict[str, Any]:
+        pid = self.client.resolve_project_id(args['project_id'])
+        text = str(args.get('text') or '').strip()
+        if not text:
+            raise ValueError('text is required')
+        payload: dict[str, Any] = {
+            'id': pid,
+            'project_id': pid,
+            'text': text,
+            'attach': bool(args.get('attach', True)),
+        }
+        for key in (
+            'voice_id', 'model_id', 'language_code', 'stability', 'similarity_boost',
+            'output_format', 'apply_text_normalization', 'offset', 'gain',
+            'original_gain', 'work_id', 'base_fingerprint',
+        ):
+            if key in args and args[key] is not None:
+                payload[key] = args[key]
+        res = self.client.post('/api/elevenlabs/tts', payload, timeout=180.0)
+        if not isinstance(res, dict):
+            return {'ok': True, 'project_id': pid, 'result': res}
+        out = dict(res)
+        out.setdefault('ok', True)
+        out.setdefault('project_id', pid)
+        wid = out.get('work_id') or args.get('work_id')
+        out['editor_url'] = self._editor_url(pid, str(wid) if wid else None)
+        return out
+
+    def _tool_elevenlabs_generate_sfx(self, args: dict[str, Any]) -> dict[str, Any]:
+        pid = self.client.resolve_project_id(args['project_id'])
+        prompt = str(args.get('prompt') or '').strip()
+        if not prompt:
+            raise ValueError('prompt is required')
+        payload: dict[str, Any] = {
+            'id': pid,
+            'project_id': pid,
+            'prompt': prompt,
+            'attach': bool(args.get('attach', True)),
+        }
+        for key in (
+            'duration_seconds', 'prompt_influence', 'loop', 'model_id',
+            'output_format', 'at', 'volume_db', 'pitch_jitter',
+            'sfx_id', 'work_id', 'base_fingerprint',
+        ):
+            if key in args and args[key] is not None:
+                payload[key] = args[key]
+        res = self.client.post('/api/elevenlabs/sfx', payload, timeout=180.0)
+        if not isinstance(res, dict):
+            return {'ok': True, 'project_id': pid, 'result': res}
+        out = dict(res)
+        out.setdefault('ok', True)
+        out.setdefault('project_id', pid)
+        wid = out.get('work_id') or args.get('work_id')
+        out['editor_url'] = self._editor_url(pid, str(wid) if wid else None)
+        return out
+
+    def _tool_analyze_reference_link(self, args: dict[str, Any]) -> dict[str, Any]:
+        url = str(args.get('url') or '').strip()
+        video_path = str(args.get('video_path') or '').strip()
+        raw_pid = str(args.get('project_id') or '').strip()
+        asset_id = str(args.get('asset_id') or '').strip()
+
+        if asset_id and not raw_pid:
+            raise ValueError('project_id is required when asset_id is supplied')
+        if raw_pid and not asset_id and not video_path and not url:
+            raise ValueError('asset_id is required when analyzing a project asset')
+        if not (url or video_path or (raw_pid and asset_id)):
+            raise ValueError('Provide one of url, video_path, or project_id+asset_id')
+
+        pid = self.client.resolve_project_id(raw_pid) if raw_pid else None
+        payload: dict[str, Any] = {
+            'run_ocr': bool(args.get('run_ocr', True)),
+            'run_audio_dsp': bool(args.get('run_audio_dsp', True)),
+            'run_asr': bool(args.get('run_asr', True)),
+            'save_style_pack': bool(args.get('save_style_pack', True)),
+            'respect_brand_memory': bool(args.get('respect_brand_memory', True)),
+            'keep_video': bool(args.get('keep_video', False)),
+        }
+        if url:
+            payload['url'] = url
+        if video_path:
+            payload['video_path'] = video_path
+        if pid:
+            payload['project_id'] = pid
+            payload['id'] = pid
+        if asset_id:
+            payload['asset_id'] = asset_id
+        if args.get('name') is not None and str(args['name']).strip():
+            payload['name'] = str(args['name']).strip()
+        if args.get('pack_id') is not None and str(args['pack_id']).strip():
+            payload['pack_id'] = str(args['pack_id']).strip()
+
+        res = self.client.post('/api/reference-gateway/analyze', payload, timeout=300.0)
+        if not isinstance(res, dict):
+            return {'ok': True, 'result': res}
+
+        out = dict(res)
+        out.setdefault('ok', True)
+        visuals = out.get('visuals') if isinstance(out.get('visuals'), dict) else {}
+        if not out.get('hook_strip_path') and visuals.get('hook_strip_path'):
+            out['hook_strip_path'] = visuals['hook_strip_path']
+        if not out.get('contact_sheet_path') and visuals.get('contact_sheet_path'):
+            out['contact_sheet_path'] = visuals['contact_sheet_path']
+
+        hs_url = out.get('hook_strip_url')
+        if isinstance(hs_url, str) and hs_url.startswith('/'):
+            out['hook_strip_full_url'] = self.client.base_url + hs_url
+        cs_url = out.get('contact_sheet_url')
+        if isinstance(cs_url, str) and cs_url.startswith('/'):
+            out['contact_sheet_full_url'] = self.client.base_url + cs_url
+
+        saved_pack = out.get('saved_pack') if isinstance(out.get('saved_pack'), dict) else None
+        if saved_pack and saved_pack.get('id'):
+            out.setdefault('style_pack_id', saved_pack['id'])
+            out.setdefault('pack_id', saved_pack['id'])
+        return out
+
+    def _tool_apply_reference_style(self, args: dict[str, Any]) -> dict[str, Any]:
+        pid = self.client.resolve_project_id(args['project_id'])
+        ref_id = str(args.get('ref_id') or '').strip()
+        style_pack = str(args.get('style_pack') or '').strip()
+        if not ref_id and not style_pack:
+            raise ValueError('Provide ref_id or style_pack')
+
+        raw_assets = args.get('asset_ids')
+        if not isinstance(raw_assets, list) or not raw_assets:
+            raise ValueError('asset_ids must be a non-empty list of project asset IDs')
+        clean_assets = list(dict.fromkeys(str(a).strip() for a in raw_assets if str(a).strip()))
+        if not clean_assets:
+            raise ValueError('asset_ids must contain at least one valid asset ID')
+        if len(clean_assets) > 12:
+            raise ValueError('Select at most 12 asset_ids per apply_reference_style call')
+
+        mem_rev = args.get('memory_revision')
+        if isinstance(mem_rev, bool) or not isinstance(mem_rev, int):
+            raise ValueError('memory_revision integer conflict token is required')
+        base_fp = str(args.get('base_fingerprint') or '').strip()
+        if not base_fp:
+            raise ValueError('base_fingerprint conflict token is required')
+        asset_fps = args.get('asset_fingerprints')
+        if not isinstance(asset_fps, dict):
+            raise ValueError('asset_fingerprints conflict map is required')
+
+        aspect = str(args.get('aspect') or '9:16').strip()
+        if aspect not in ('9:16', '16:9'):
+            raise ValueError(f'aspect must be "9:16" or "16:9" (got {aspect!r})')
+
+        payload: dict[str, Any] = {
+            'id': pid,
+            'project_id': pid,
+            'asset_ids': clean_assets,
+            'memory_revision': mem_rev,
+            'base_fingerprint': base_fp,
+            'asset_fingerprints': asset_fps,
+            'aspect': aspect,
+        }
+        if ref_id:
+            payload['ref_id'] = ref_id
+        if style_pack:
+            payload['style_pack'] = style_pack
+        if args.get('work_id') is not None and str(args['work_id']).strip():
+            payload['work_id'] = str(args['work_id']).strip()
+        if args.get('custom_headline') is not None:
+            payload['custom_headline'] = str(args['custom_headline'])
+        if args.get('custom_kicker') is not None:
+            payload['custom_kicker'] = str(args['custom_kicker'])
+
+        res = self.client.post('/api/reference-gateway/apply', payload, timeout=120.0)
+        if not isinstance(res, dict):
+            return {'ok': True, 'project_id': pid, 'result': res}
+
+        out = dict(res)
+        wid = out.get('work_id') or (out.get('work') or {}).get('work_id') or payload.get('work_id')
+        fp = out.get('base_fingerprint') or out.get('edit_fingerprint')
+        if fp:
+            out['base_fingerprint'] = fp
+            out['edit_fingerprint'] = fp
+        out.setdefault('ok', True)
+        out.setdefault('project_id', pid)
+        if wid:
+            out.setdefault('work_id', str(wid))
+            out.setdefault('editor_url', self._editor_url(pid, str(wid)))
+        raw_review_url = out.get('review_url')
+        if isinstance(raw_review_url, str) and raw_review_url.startswith('/'):
+            out['review_url'] = self.client.base_url + raw_review_url
+        elif not raw_review_url and wid:
+            out['review_url'] = self._review_url(pid, str(wid))
+        return out
+
+    def _tool_verify_reference_parity(self, args: dict[str, Any]) -> dict[str, Any]:
+        ref_id = str(args.get('ref_id') or '').strip()
+        ref_path = str(args.get('reference_path') or '').strip()
+        clone_path = str(args.get('clone_path') or '').strip()
+        raw_pid = str(args.get('project_id') or '').strip()
+
+        if not ref_id and not ref_path:
+            raise ValueError('Provide ref_id or reference_path for the reference video')
+        if not clone_path and not raw_pid:
+            raise ValueError('Provide clone_path or project_id (with an exported video) to verify')
+
+        payload: dict[str, Any] = {
+            'sample_fps': float(args.get('sample_fps', 10.0)),
+            'sheet_frames': int(args.get('sheet_frames', 8)),
+        }
+        if ref_id:
+            payload['ref_id'] = ref_id
+        if ref_path:
+            payload['reference_path'] = ref_path
+        if clone_path:
+            payload['clone_path'] = clone_path
+        if raw_pid:
+            pid = self.client.resolve_project_id(raw_pid)
+            payload['project_id'] = pid
+            payload['id'] = pid
+        if args.get('work_id') is not None and str(args['work_id']).strip():
+            payload['work_id'] = str(args['work_id']).strip()
+        if args.get('export_version') is not None and str(args['export_version']).strip():
+            payload['export_version'] = str(args['export_version']).strip()
+
+        res = self.client.post('/api/reference-gateway/verify-parity', payload, timeout=180.0)
+        if not isinstance(res, dict):
+            return {'ok': True, 'result': res}
+        out = dict(res)
+        out.setdefault('ok', True)
+        ds_url = out.get('diff_sheet_url')
+        if isinstance(ds_url, str) and ds_url.startswith('/'):
+            out['diff_sheet_full_url'] = self.client.base_url + ds_url
+        return out
+
     def call_tool(self, name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
         if name not in self._tool_map:
             raise KeyError(f'Unknown tool: {name}')
@@ -1818,6 +2467,7 @@ class SadeqStudioMCPServer:
 
 
 def main(argv: list[str] | None = None) -> int:
+    env_loader.load_dotenv()
     parser = argparse.ArgumentParser(
         description='Run the Sadeq Studio local loopback MCP server over stdin/stdout.'
     )

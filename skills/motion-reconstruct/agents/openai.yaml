@@ -1,0 +1,6 @@
+interface:
+  display_name: "Sadeq · Motion reconstruct"
+  short_description: "Reverse-engineer reference pacing, easing & SFX and verify via closed-loop parity"
+  default_prompt: "Use $motion-reconstruct to dissect a reference video's editing rhythm, easing, and SFX, rebuild it on my Sadeq Studio project, and verify with closed-loop parity diffing."
+policy:
+  allow_implicit_invocation: true

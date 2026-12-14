@@ -103,6 +103,39 @@ def main(argv=None):
     es_cmd.add_argument('--pack-id',default=None)
     es_cmd.add_argument('--max-frames',type=int,default=10)
     es_cmd.add_argument('--override-brand-memory',action='store_true')
+    al_cmd=sub.add_parser('analyze-link')
+    al_cmd.add_argument('source',nargs='?',default='')
+    al_cmd.add_argument('--name',default='')
+    al_cmd.add_argument('--pack-id',default='')
+    al_cmd.add_argument('--project',default='')
+    al_cmd.add_argument('--asset',default='')
+    al_cmd.add_argument('--no-asr',action='store_true')
+    al_cmd.add_argument('--no-ocr',action='store_true')
+    al_cmd.add_argument('--no-audio-dsp',action='store_true')
+    al_cmd.add_argument('--no-save-pack',action='store_true')
+    al_cmd.add_argument('--override-brand-memory',action='store_true')
+    al_cmd.add_argument('--keep-video',action='store_true')
+    ar_cmd=sub.add_parser('apply-reference')
+    ar_cmd.add_argument('--project',required=True)
+    ar_cmd.add_argument('--ref',default='')
+    ar_cmd.add_argument('--style-pack',default='')
+    ar_cmd.add_argument('--asset',action='extend',nargs='+',default=[])
+    ar_cmd.add_argument('--headline',default=None)
+    ar_cmd.add_argument('--kicker',default=None)
+    ar_cmd.add_argument('--aspect',choices=['9:16','16:9'],default=None)
+    ar_cmd.add_argument('--new-work',action='store_true')
+    ar_cmd.add_argument('--render',action='store_true')
+    ar_cmd.add_argument('--renderer',choices=['basic','hybrid','remotion','hyperframes'],default=None)
+    _add_wait_flags(ar_cmd)
+    vp_cmd=sub.add_parser('verify-parity')
+    vp_cmd.add_argument('--ref-id',default='')
+    vp_cmd.add_argument('--reference',type=Path,default=None)
+    vp_cmd.add_argument('--clone',type=Path,default=None)
+    vp_cmd.add_argument('--project',default='')
+    vp_cmd.add_argument('--work',default=None)
+    vp_cmd.add_argument('--version',default=None)
+    vp_cmd.add_argument('--fps',type=float,default=10.0)
+    vp_cmd.add_argument('--frames',type=int,default=8)
     eqa_cmd=sub.add_parser('export-qa')
     eqa_cmd.add_argument('--project',default='')
     eqa_cmd.add_argument('--work',default=None)
@@ -218,6 +251,74 @@ def main(argv=None):
         else:
             raise ValueError('حدد --video أو (--project و --asset) أو --video-url')
         result=client.call('/api/extract-style',payload,timeout=300)
+    elif args.action=='analyze-link':
+        payload={
+            'run_ocr':not args.no_ocr,
+            'run_audio_dsp':not args.no_audio_dsp,
+            'run_asr':not args.no_asr,
+            'save_style_pack':not args.no_save_pack,
+            'respect_brand_memory':not args.override_brand_memory,
+            'keep_video':bool(args.keep_video),
+        }
+        if args.name: payload['name']=args.name
+        if args.pack_id: payload['pack_id']=args.pack_id
+        if args.project and args.asset:
+            chosen=client.resolve(args.project); payload['project_id']=chosen['id']; payload['asset_id']=args.asset
+        elif args.source:
+            src_str=str(args.source).strip()
+            if src_str.lower().startswith(('http://','https://')) or ('://' in src_str and not src_str.startswith('/')):
+                payload['url']=src_str
+            else:
+                payload['video_path']=str(Path(src_str).expanduser().resolve())
+        else:
+            raise ValueError('حدد رابط/مسار فيديو مرجعي أو (--project و --asset)')
+        result=client.call('/api/reference-gateway/analyze',payload,timeout=300)
+    elif args.action=='apply-reference':
+        chosen=client.resolve(args.project); pid=chosen['id']
+        if not args.ref and not args.style_pack:
+            raise ValueError('حدد --ref أو --style-pack')
+        asset_ids=list(dict.fromkeys([a for a in (args.asset or []) if a]))
+        if not asset_ids:
+            raise ValueError('حدد --asset واحد على الأقل من المشروع')
+        ctx=client.context(pid,asset_ids)
+        payload={
+            'project_id':pid,
+            'asset_ids':asset_ids,
+            'work_id':ctx['active_work_id'],
+            'memory_revision':ctx['memory_revision'],
+            'base_fingerprint':ctx['base_fingerprint'],
+            'asset_fingerprints':ctx['asset_fingerprints'],
+        }
+        if args.ref: payload['ref_id']=args.ref
+        if args.style_pack: payload['style_pack']=args.style_pack
+        if args.aspect: payload['aspect']=args.aspect
+        if args.headline is not None: payload['custom_headline']=args.headline
+        if args.kicker is not None: payload['custom_kicker']=args.kicker
+        if args.new_work: payload['new_work']=True
+        result=client.call('/api/reference-gateway/apply',payload,timeout=120)
+        if args.render and result.get('ok'):
+            exp_payload={'id':result['project_id'],'work_id':result['work_id']}
+            if args.renderer: exp_payload['renderer']=args.renderer
+            job=client.call('/api/export',exp_payload)
+            if args.wait:
+                waited=client.wait_job(result['project_id'],poll_interval=args.poll_interval,timeout=args.timeout,include_latest_export=True)
+                result={'applied':result,'job':waited['job'],'latest_export':waited.get('latest_export'),'waited':True}
+            else:
+                result={'applied':result,'job':job}
+    elif args.action=='verify-parity':
+        payload={'sample_fps':args.fps,'sheet_frames':args.frames}
+        if args.ref_id: payload['ref_id']=args.ref_id
+        if args.reference: payload['reference_path']=str(args.reference.expanduser().resolve())
+        if args.clone: payload['clone_path']=str(args.clone.expanduser().resolve())
+        if args.project:
+            chosen=client.resolve(args.project); payload['project_id']=chosen['id']
+        if args.work: payload['work_id']=args.work
+        if args.version: payload['export_version']=args.version
+        if not payload.get('ref_id') and not payload.get('reference_path'):
+            raise ValueError('حدد --ref-id أو --reference للفيديو المرجعي')
+        if not payload.get('clone_path') and not payload.get('project_id'):
+            raise ValueError('حدد --clone أو --project (مع تصدير جاهز) للمقارنة')
+        result=client.call('/api/reference-gateway/verify-parity',payload,timeout=180)
     elif args.action=='export-qa':
         payload={}
         if args.project:

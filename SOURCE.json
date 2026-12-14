@@ -1,6 +1,6 @@
 {
   "name": "Sadeq Studio",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "author": "Sadeq Ammar",
   "scope": "Standalone local app and project-aware agent workflow",
   "application_origin": "Original standalone implementation developed for Sadeq",
@@ -18,10 +18,11 @@
     "mediabunny": "1.56.1 — MPL-2.0, transitive local WebCodecs decoding",
     "wav2vec2-large-xlsr-53-arabic": "jonatasgrosman/wav2vec2-large-xlsr-53-arabic — Apache-2.0, optional local Stage-2 Arabic CTC forced alignment (no weights bundled; MMS / CC-BY-NC strictly blocked)",
     "wav2vec2-base-960h": "facebook/wav2vec2-base-960h — Apache-2.0, optional local Stage-2 English CTC forced alignment (no weights bundled)",
-    "ctc-forced-aligner": "BSD-2-Clause — reference CTC forced-alignment approach; local pure-Python/Numba Viterbi alignment in prosody_align.py"
+    "ctc-forced-aligner": "BSD-2-Clause — reference CTC forced-alignment approach; local pure-Python/Numba Viterbi alignment in prosody_align.py",
+    "@elevenlabs/elevenlabs-js": "2.81.0 — MIT, optional opt-in ElevenLabs TTS (eleven_v4) and SFX (eleven_text_to_sound_v3) server-side SDK via elevenlabs_client.mjs / elevenlabs_bridge.py"
   },
   "private_content": "No project memory, footage, transcripts, exports, credentials or font files included.",
-  "workflow_origin": "Original Studio-specific production modes; Sadeq-authored Arabic product, Meta diversification and Iraqi review preferences; 17 packaged skills share actual runtime contracts.",
+  "workflow_origin": "Original Studio-specific production modes; Sadeq-authored Arabic product, Meta diversification, closed-loop motion reconstruction and Iraqi review preferences; 18 packaged skills share actual runtime contracts.",
   "vision_cutout": {
     "origin": "Original standalone macOS Swift helper (vision_cutout.swift + vision_cutout.py)",
     "frameworks": [
@@ -33,13 +34,35 @@
     ],
     "notes": "Compiled locally on demand into <data_dir>/.render-cache/bin/; supports 1080p/4K grayscale alpha mattes with foreground-preserving border decontamination (--decontaminate) and face/head-box detection for Smart Arabic Kashida headGap behind-subject typography. Zero third-party SDKs or bundled binaries."
   },
+  "vision_ocr": {
+    "origin": "Original standalone macOS Swift helper (vision_ocr.swift + vision_ocr.py)",
+    "frameworks": [
+      "Vision (VNRecognizeTextRequest)",
+      "CoreGraphics",
+      "ImageIO",
+      "Foundation"
+    ],
+    "notes": "Compiled locally on demand into <data_dir>/.render-cache/bin/; runs accurate Arabic (ar-SA) + English (en-US) on-screen text OCR returning top-left normalized bounding boxes, placement zones (upper_depth, chest_caption, lower_third, side), script mix, and hero scale contrast analytics. Zero third-party SDKs, weights, or bundled binaries."
+  },
+  "audio_forensics": {
+    "origin": "Original local audio forensics engine (audio_forensics.py)",
+    "notes": "Single-pass read-only FFmpeg pipe (ebur128, volumedetect, 16 kHz mono f32le PCM) with NumPy acceleration and pure-Python stdlib fallback. Measures integrated LUFS, true peak, RMS energy envelope, music-bed & bass-drop detection, tempo BPM & beat grid, cut-to-beat sync ratio, and canonical SFX transient cues (thump_soft, whoosh_soft, pop_subtle, tick_muted, riser_soft)."
+  },
+  "reference_gateway": {
+    "origin": "Original Fast Reference Link Reverse-Engineering Gateway (reference_gateway.py)",
+    "notes": "Parallel 7-layer forensic analyzer for public unauthenticated video URLs (Pinterest official public oEmbed, no-cookie yt-dlp, direct MP4/MOV <=250MB), read-only local files, and project assets. Generates 0-6s @ 2fps hook_strip.png, 12-frame contact_sheet.png, color/mood/headroom scores, Apple Vision OCR, audio_forensics, optional local Whisper ASR, origin='reference_gateway' Custom Style Pack, clone_blueprint, and Arabic summary_ar, plus grounded apply_reference_to_project() compilation onto the user's own footage (never bypasses login/paywall/CAPTCHA; never copies reference speech, footage, or claims)."
+  },
+  "motion_parity": {
+    "origin": "Original Sadeq Studio Closed-Loop Motion, Easing & Audio/SFX Parity Engine (motion_parity.py + skills/motion-reconstruct/)",
+    "notes": "Zero-Bun pure-Python + FFmpeg + Pillow (+ optional NumPy) closed-loop Reference-vs-Clone verification system conceptually inspired by frame-by-frame animation parity methodologies, built 100% natively for video editing. Extracts 10 fps temporal motion curves, easing/spring burst profiles, 100 ms audio/SFX RMS + onset envelopes, sub-frame cross-correlation timing lag (ms), luminance-arc parity, blurred structural similarity, pinpointed Arabic drift fixes, and a 3-row REF | CLONE | DIFF heatmap PNG under <data_dir>/.render-cache/ (source media strictly read-only)."
+  },
   "hybrid_renderer": {
     "origin": "Original Sadeq Studio Split-Plane Hybrid Compositor (hybrid_renderer.py, sprite_baker.cjs, motion_math.py, procedural_assets.py)",
     "architecture": "Plane 1 FFmpeg VideoToolbox/CoreImage hardware pipeline with progressive 3-plane rackFocus and animated frosted glass, Plane 2 multi-track audio bus with J/L cuts, sidechain ducking, velocity-driven procedural SFX, and EBU R128 -14 LUFS loudnorm, Plane 3 single warm headless Chromium HarfBuzz RTL sprite baker with Disney timing curves, Smart Arabic Kashida headGap, 11 structured cards, and <2s preflight contact sheet."
   },
   "style_packs": {
-    "origin": "9 original built-in Arabic + English Sadeq Studio Style Packs, Tier-3 deterministic compiler, and custom reference-extracted packs (style_packs.py, style_compiler.py, style_extractor.py, timeline_v2.py)",
-    "count": 9,
+    "origin": "12 original built-in Arabic + English Sadeq Studio Style Packs, Universal Editing Craft Playbook, Tier-3 deterministic compiler, and custom reference-extracted packs (style_packs.py, style_compiler.py, style_extractor.py, reference_gateway.py, timeline_v2.py, skills/sadeq-studio/references/craft-playbook.md)",
+    "count": 12,
     "packs": [
       "studio-wall-depth",
       "editorial-spotlight",
@@ -49,9 +72,12 @@
       "tactile-story",
       "hairline-editorial",
       "documentary-depth",
-      "device-showcase"
+      "device-showcase",
+      "realestate-speedramp",
+      "walktalk-gold-depth",
+      "luxury-serif-authority"
     ],
-    "notes": "Original Sadeq Studio creative DNA with dynamic local SFNT font registry (typography.py), strict per-project brand color precedence, custom extracted packs saved under <data_dir>/style-packs/, and zero copied third-party templates."
+    "notes": "Original Sadeq Studio creative DNA with dynamic local SFNT font registry (typography.py), universal editing craft playbook (craft-playbook.md), strict per-project brand color precedence, legacy alias fallback for custom-realestate-speedramp/custom-walktalk-gold-depth/custom-luxury-serif-authority, custom extracted/gateway packs saved under <data_dir>/style-packs/, and zero copied third-party templates or private client data."
   },
   "style_extractor": {
     "origin": "Original Reference Style Extractor (style_extractor.py)",
@@ -66,8 +92,18 @@
     "notes": "Read-only 5-check MP4 verification (BT.709/faststart stream metadata, blackdetect, freezedetect with still-clip exemptions, EBU R128 loudness/clipping/silence, source-to-export RGB24 color fidelity) plus diagnostic transcript audit without fabricating speech."
   },
   "mcp_server": {
-    "origin": "Original 17-tool Local Loopback MCP Server and Canonical Skill Sync (mcp_server.py, sync_local_skills.py)",
-    "notes": "Pure Python stdlib JSON-RPC 2.0 over stdin/stdout strictly bound to loopback (127.0.0.1:8794) with decoupled runtime.json data_dir resolution."
+    "origin": "Original 24-tool Local Loopback MCP Server and Canonical Skill Sync (mcp_server.py, sync_local_skills.py)",
+    "notes": "Pure Python stdlib JSON-RPC 2.0 over stdin/stdout strictly bound to loopback (127.0.0.1:8794) with decoupled runtime.json data_dir resolution, including 3 Fast Reference Link Gateway & Closed-Loop Parity tools (analyze_reference_link, apply_reference_style, verify_reference_parity) and 4 opt-in ElevenLabs MCP tools (elevenlabs_status, elevenlabs_list_voices, elevenlabs_generate_voiceover, elevenlabs_generate_sfx)."
+  },
+  "elevenlabs": {
+    "sdk": "@elevenlabs/elevenlabs-js@2.81.0 (MIT)",
+    "modules": [
+      "env_loader.py",
+      "elevenlabs_client.mjs",
+      "elevenlabs_bridge.py",
+      "elevenlabs_mcp_config.example.json"
+    ],
+    "notes": "Optional server-side ElevenLabs TTS (eleven_v4) and SFX (eleven_text_to_sound_v3) integration reading ELEVENLABS_API_KEY from local gitignored .env strictly server-side; generated assets persist under <data_dir>/<project_id>/{voiceovers,sfx}/; existing offline local VoiceStudio integration remains untouched. Zero credentials included."
   },
   "otio_export": {
     "origin": "Original OpenTimelineIO (.otio) Exporter (otio_export.py)",

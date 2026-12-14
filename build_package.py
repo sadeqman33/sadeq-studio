@@ -26,7 +26,25 @@ FILES=[
     'review.html','review.js','review_notes.py','sprite_baker.cjs',
     'style_compiler.py','style_extractor.py','style_packs.py',
     'sync_local_skills.py','timeline_v2.py','vision_cutout.py','vision_cutout.swift',
+    'env_loader.py','elevenlabs_client.mjs','elevenlabs_bridge.py',
+    'elevenlabs_mcp_config.example.json',
+    # v0.22.0 modules: Fast Reference Link Reverse-Engineering Gateway,
+    # native Apple Vision Arabic+English OCR, local Audio Forensics & Closed-Loop Motion Parity
+    'vision_ocr.swift','vision_ocr.py','audio_forensics.py','reference_gateway.py',
+    'motion_parity.py',
 ]
+REQUIRED_PACKAGED_PATHS=(
+    'vision_ocr.swift','vision_ocr.py','audio_forensics.py','reference_gateway.py',
+    'motion_parity.py','test_motion_parity.py',
+    'test_reference_forensics.py','test_reference_gateway.py',
+    'env_loader.py','elevenlabs_client.mjs','elevenlabs_bridge.py',
+    'elevenlabs_mcp_config.example.json','test_elevenlabs.py',
+    'skills/sadeq-studio/references/craft-playbook.md',
+    'skills/motion-reconstruct/SKILL.md',
+    'skills/motion-reconstruct/agents/openai.yaml',
+)
+FORBIDDEN_PACKAGED_PREFIXES=('data/','.render-cache/','models/','dist/')
+FORBIDDEN_PACKAGED_NAMES={'.env','vision_cutout','vision_ocr'}
 def build():
     manifest=json.loads((ROOT/'plugin.json').read_text())
     overlay=json.loads((ROOT/'.codex-plugin/plugin.json').read_text())
@@ -46,11 +64,21 @@ def build():
         files.extend(p for p in (ROOT/folder).rglob('*') if p.is_file())
     dist=ROOT/'dist';dist.mkdir(exist_ok=True)
     archive=dist/f"sadeq-studio-{manifest['version']}.zip"
+    packaged_rels:set[str]=set()
     with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as z:
         for p in sorted(set(files)):
             if p.is_symlink(): raise ValueError('Symlink not allowed in package')
+            rel=p.relative_to(ROOT).as_posix()
             if '__pycache__' in p.parts or p.suffix=='.pyc' or 'project-studio' in p.relative_to(ROOT).parts: continue
-            z.write(p,'sadeq-studio/'+str(p.relative_to(ROOT)))
+            if p.name in FORBIDDEN_PACKAGED_NAMES or p.name.startswith('.env.'):
+                raise ValueError('Private secret or compiled binary not allowed in package: '+rel)
+            if any(rel.startswith(prefix) for prefix in FORBIDDEN_PACKAGED_PREFIXES):
+                raise ValueError('Private local directory not allowed in package: '+rel)
+            z.write(p,'sadeq-studio/'+rel)
+            packaged_rels.add(rel)
+    missing_req=[req for req in REQUIRED_PACKAGED_PATHS if req not in packaged_rels]
+    if missing_req:
+        raise ValueError('Package missing required source/test/doc files: '+', '.join(missing_req))
     print(archive)
     return archive
 if __name__=='__main__':build()

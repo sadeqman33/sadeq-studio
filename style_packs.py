@@ -1,8 +1,8 @@
-"""9 Original Arabic + English Sadeq Studio Style Packs + Custom Pack Persistence.
+"""12 Original Arabic + English Sadeq Studio Style Packs + Custom Pack Persistence.
 
-Design principles (AGENTS.md & Phase 2/3 Verification):
-- 100% original Sadeq Studio creative DNA — zero copied third-party templates
-  or trademarked OS/design-tool motifs.
+Design principles (AGENTS.md & Phase 2/3/4 Verification):
+- 100% original Sadeq Studio creative DNA — zero copied third-party templates,
+  private client projects/names, or trademarked OS/design-tool motifs.
 - Dynamic local font chains resolved through typography.py so Sadeq's actual
   installed fonts are used immediately with safe fallback chains.
 - Strict project-memory brand color precedence (zero cross-brand palette bleed).
@@ -39,9 +39,18 @@ STYLE_PACK_IDS = (
     'hairline-editorial',
     'documentary-depth',
     'device-showcase',
+    'realestate-speedramp',
+    'walktalk-gold-depth',
+    'luxury-serif-authority',
 )
 
 BUILTIN_STYLE_PACK_IDS = STYLE_PACK_IDS
+
+LEGACY_STYLE_PACK_ALIASES: dict[str, str] = {
+    'custom-realestate-speedramp': 'realestate-speedramp',
+    'custom-walktalk-gold-depth': 'walktalk-gold-depth',
+    'custom-luxury-serif-authority': 'luxury-serif-authority',
+}
 
 _HEX_RE = re.compile(r'#[0-9a-fA-F]{6}\b')
 _SAFE_PACK_ID_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{0,63}$')
@@ -897,7 +906,319 @@ _PACK_DEFINITIONS: dict[str, dict[str, Any]] = {
             'target_lufs': -14.0,
         },
     },
+
+    'realestate-speedramp': {
+        'id': 'realestate-speedramp',
+        'version': '1.0',
+        'name_ar': 'تور عقاري سبيد-رامب',
+        'name_en': 'Real Estate Speed-Ramp Tour',
+        'summary_ar': 'تور عقاري عالي الطاقة بإحساس 24 إطار يبدأ بعنوان عمق هندسي خلف المتحدث ثم ينطلق بمونتاج سبيد-رامب إيقاعي متسارع وانتقالات ويب وماتش ناعمة ودرجة ألوان تجارية نقية.',
+        'summary_en': 'High-energy 24fps-feel property tour opening with a behind-subject geometric display hook and accelerating beat-synced speed-ramp cuts (1.5–1.8s tightening to 0.45s climax) with directional whip/match transitions.',
+        'best_for': ['property_tour', 'luxury_villa_showcase', 'speed_ramp_montage', 'real_estate_hook'],
+        'signature_macros': ['depth_hook_title', 'camera_punch_in', 'glass_stat_card', 'lower_third', 'music'],
+        'font_chains': {
+            'display': ['Noto Kufi Arabic', 'Alexandria', 'Cairo', 'Hacen Beirut'],
+            'caption': ['Alexandria', 'Noto Sans Arabic', 'Cairo', 'Hacen Beirut'],
+            'emphasis': ['Noto Kufi Arabic', 'Alexandria', 'Cairo', 'Hacen Beirut'],
+            'latin': ['Montserrat', 'Poppins', 'Alexandria'],
+        },
+        'typography': {
+            **_BASE_ARABIC_TYPOGRAPHY,
+            'display_weight': 900,
+            'caption_weight': 400,
+            'emphasis_weight': 800,
+            'display_size': 128,
+            'caption_size': 54,
+            'kashida_head_gap': True,
+        },
+        'captions': {
+            'theme': 'one_loud_word',
+            'max_words_per_chunk': 3,
+            'safe_y_pct': 63.0,
+            'safe_y_range': [56.0, 70.0],
+            'safe_x_max_pct': 85.0,
+            'x_pct': 46.0,
+            'max_width_pct': 76.0,
+            'accent_bg': 'rgba(14,16,20,0.56)',
+            'isolation': True,
+            'line_height': 1.42,
+        },
+        'surface': {
+            'mode': 'clean_translucent',
+            'tint': 'rgba(14,16,20,0.58)',
+            'border_hairline': 'rgba(255,255,255,0.20)',
+            'border_radius': 16,
+            'glass_blur_px': 16,
+            'shadow': 'soft_ambient',
+            'depth_behind_subject': True,
+            'head_gap_kashida': True,
+        },
+        'motion': {
+            'spring_preset': 'kinetic_pop',
+            'enter_ms': 200,
+            'exit_ms': 110,
+            'directional_blur': True,
+            'target_fps': 24,
+            'default_camera': {'mode': 'pushIn', 'scale': 1.06, 'anchorX': 50.0, 'anchorY': 42.0, 'driftAmp': 0.15, 'driftHz': 0.30},
+            'default_transition': {'type': 'whipLeft', 'duration': 0.22, 'sfx': 'whoosh_soft'},
+        },
+        'pacing_guardrails': {
+            'min_gap_between_cards_sec': 2.5,
+            'breathing_valley_interval_sec': 12.0,
+            'breathing_valley_min_sec': 2.0,
+            'max_zoom_punches_per_15s': 3,
+            'silence_clamp_ms': [180, 220],
+            'default_jcut_ms': 180,
+            'default_punch_in_scale': 1.14,
+            'target_asl_sec': [1.5, 1.8],
+            'climax_asl_sec': 0.45,
+        },
+        'color_grade': {
+            'preset': 'clean_commercial',
+            'match_footage_white_balance': True,
+            'match_black_floor': True,
+        },
+        'film_finish': {
+            'grainOpacity': 0.08,
+            'halationOpacity': 0.14,
+            'vignetteStrength': 0.16,
+            'matchWhiteBalance': True,
+            'matchBlackFloor': True,
+            'lutPath': None,
+            'lutStrength': 0.25,
+        },
+        'audio_mix': {
+            'sfx_kit': 'clean_tactile',
+            'preferred_sfx': ['whoosh_soft', 'thump_soft', 'riser_soft'],
+            'velocity_sfx': True,
+            'sfx_headroom_db': -19.0,
+            'sfx_range_db': [-24.0, -18.0],
+            'sfx_pitch_jitter': 0.04,
+            'music_volume_db': -14.0,
+            'music_duck_db': -16.0,
+            'target_lufs': -14.0,
+        },
+        'respect_brand_memory': True,
+        'default_palette': {
+            'brand_primary': '#0E141B',
+            'primary_accent': '#E8C47C',
+            'ink': '#FFFFFF',
+            'paper_surface': '#F4F1EA',
+            'paper_ink': '#15171A',
+            'surface': 'rgba(14,16,20,0.58)',
+        },
+    },
+
+    'walktalk-gold-depth': {
+        'id': 'walktalk-gold-depth',
+        'version': '1.0',
+        'name_ar': 'مشي وحوار عمق ذهبي',
+        'name_en': 'Walk-and-Talk Gold Depth',
+        'summary_ar': 'أسلوب المشي والحوار بإيقاع متزن وعناوين عمق ذهبية دافئة خلف المتحدث مع كشيدة ذكية وكابشن هامس بالصدر وبطاقات زجاجية وومضة فيلم 35mm دافئة.',
+        'summary_en': 'Continuous retreating-gimbal walk-and-talk (2.5–3.2s cadence) with warm cream-gold (#F5E6B8) behind-subject display titles, Smart Arabic Kashida headGap, quiet chest whispers, frosted metric pills, and whipLeft + warm 35mm light-leak bridges.',
+        'best_for': ['realtor_walk_and_talk', 'iraqi_property_pitch', 'founder_tour', 'personal_brand_realestate'],
+        'signature_macros': ['depth_hook_title', 'glass_stat_card', 'pip_mode', 'editorial_callout', 'lower_third'],
+        'font_chains': {
+            'display': ['Alexandria', 'Noto Kufi Arabic', 'Cairo', 'Hacen Beirut'],
+            'caption': ['Noto Sans Arabic', 'Alexandria', 'Almarai', 'Hacen Beirut'],
+            'emphasis': ['Alexandria', 'Noto Kufi Arabic', 'Cairo', 'Hacen Beirut'],
+            'latin': ['Montserrat', 'Poppins', 'Alexandria'],
+        },
+        'typography': {
+            **_BASE_ARABIC_TYPOGRAPHY,
+            'display_weight': 900,
+            'caption_weight': 400,
+            'emphasis_weight': 800,
+            'display_size': 124,
+            'caption_size': 52,
+            'kashida_head_gap': True,
+        },
+        'captions': {
+            'theme': 'chest_whisper',
+            'max_words_per_chunk': 3,
+            'safe_y_pct': 63.0,
+            'safe_y_range': [56.0, 70.0],
+            'safe_x_max_pct': 85.0,
+            'x_pct': 46.0,
+            'max_width_pct': 74.0,
+            'accent_bg': 'rgba(20,18,15,0.48)',
+            'isolation': True,
+            'line_height': 1.42,
+        },
+        'surface': {
+            'mode': 'clean_translucent',
+            'tint': 'rgba(20,18,15,0.58)',
+            'border_hairline': 'rgba(245,230,184,0.28)',
+            'border_radius': 18,
+            'glass_blur_px': 18,
+            'shadow': 'soft_ambient',
+            'depth_behind_subject': True,
+            'head_gap_kashida': True,
+        },
+        'motion': {
+            'spring_preset': 'snappy_card',
+            'enter_ms': 230,
+            'exit_ms': 120,
+            'directional_blur': True,
+            'target_fps': 30,
+            'default_camera': {'mode': 'pullOut', 'scale': 1.05, 'anchorX': 50.0, 'anchorY': 38.0, 'driftAmp': 0.25, 'driftHz': 0.26},
+            'default_transition': {'type': 'lightLeak', 'duration': 0.30, 'sfx': 'whoosh_soft'},
+            'secondary_transition': {'type': 'whipLeft', 'duration': 0.24, 'sfx': 'whoosh_soft'},
+        },
+        'pacing_guardrails': {
+            'min_gap_between_cards_sec': 2.8,
+            'breathing_valley_interval_sec': 12.0,
+            'breathing_valley_min_sec': 2.5,
+            'max_zoom_punches_per_15s': 2,
+            'silence_clamp_ms': [180, 230],
+            'default_jcut_ms': 200,
+            'default_punch_in_scale': 1.11,
+            'target_asl_sec': [2.5, 3.2],
+        },
+        'color_grade': {
+            'preset': 'warm_editorial',
+            'match_footage_white_balance': True,
+            'match_black_floor': True,
+        },
+        'film_finish': {
+            'grainOpacity': 0.12,
+            'halationOpacity': 0.18,
+            'vignetteStrength': 0.18,
+            'matchWhiteBalance': True,
+            'matchBlackFloor': True,
+            'lutPath': None,
+            'lutStrength': 0.30,
+        },
+        'audio_mix': {
+            'sfx_kit': 'organic_minimal',
+            'preferred_sfx': ['whoosh_soft', 'pop_subtle', 'tick_muted', 'riser_soft'],
+            'velocity_sfx': True,
+            'sfx_headroom_db': -20.0,
+            'sfx_range_db': [-24.0, -18.0],
+            'sfx_pitch_jitter': 0.04,
+            'music_volume_db': -16.0,
+            'music_duck_db': -17.0,
+            'target_lufs': -14.0,
+        },
+        'respect_brand_memory': True,
+        'default_palette': {
+            'brand_primary': '#1C1915',
+            'primary_accent': '#F5E6B8',
+            'ink': '#F8F5EE',
+            'paper_surface': '#F6F1E6',
+            'paper_ink': '#1A1815',
+            'surface': 'rgba(20,18,15,0.58)',
+        },
+    },
+
+    'luxury-serif-authority': {
+        'id': 'luxury-serif-authority',
+        'version': '1.0',
+        'name_ar': 'سلطة تحريرية فاخرة',
+        'name_en': 'Luxury Serif Authority',
+        'summary_ar': 'إخراج تحريري فخم بخط كوفي-تحريري رصين خلف المتحدث وتنقل متعدد المواقع مع كابشن هامس وإطارات خط شعرة وبطاقات مقارنة زجاجية داكنة وانتقالات فوكس ناعمة.',
+        'summary_en': 'Magazine-grade multi-location authority cadence (2.8–3.5s) pairing high-contrast Kufam/Cairo/Gilda Display typography behind the subject, whisper chest captions, 1px hairline frames, dual frosted dark-glass comparison cards, and rack-focus + exposure-bloom transitions.',
+        'best_for': ['broker_authority', 'market_analysis_arabic', 'luxury_advisory', 'high_ticket_realestate'],
+        'signature_macros': ['depth_hook_title', 'glass_stat_card', 'hairline_frame', 'rtl_checklist', 'lower_third'],
+        'font_chains': {
+            'display': ['Kufam', 'Alexandria', 'Cairo', 'Hacen Beirut'],
+            'caption': ['Cairo', 'Noto Sans Arabic', 'Alexandria', 'Hacen Beirut'],
+            'emphasis': ['Alexandria', 'Kufam', 'Cairo', 'Hacen Beirut'],
+            'latin': ['Gilda Display', 'Montserrat', 'Poppins'],
+        },
+        'typography': {
+            **_BASE_ARABIC_TYPOGRAPHY,
+            'display_weight': 800,
+            'caption_weight': 300,
+            'emphasis_weight': 700,
+            'display_size': 114,
+            'caption_size': 50,
+            'accent_period': True,
+            'kashida_head_gap': True,
+        },
+        'captions': {
+            'theme': 'chest_whisper',
+            'max_words_per_chunk': 3,
+            'safe_y_pct': 64.0,
+            'safe_y_range': [56.0, 70.0],
+            'safe_x_max_pct': 85.0,
+            'x_pct': 46.0,
+            'max_width_pct': 74.0,
+            'accent_bg': 'transparent',
+            'isolation': True,
+            'line_height': 1.42,
+        },
+        'surface': {
+            'mode': 'hairline_editorial',
+            'tint': 'rgba(20,20,20,0.64)',
+            'border_hairline': 'rgba(245,243,238,0.30)',
+            'border_width': 1.0,
+            'border_radius': 10,
+            'callout_frame_style': 'corner_ticks',
+            'corner_ticks': True,
+            'glass_blur_px': 18,
+            'shadow': 'soft_ambient',
+            'depth_behind_subject': True,
+            'head_gap_kashida': True,
+        },
+        'motion': {
+            'spring_preset': 'editorial_settle',
+            'enter_ms': 260,
+            'exit_ms': 140,
+            'directional_blur': False,
+            'target_fps': 30,
+            'default_camera': {'mode': 'pullOut', 'scale': 1.04, 'anchorX': 50.0, 'anchorY': 38.0, 'driftAmp': 0.18, 'driftHz': 0.24},
+            'default_transition': {'type': 'rackFocus', 'duration': 0.32, 'sfx': 'whoosh_soft'},
+            'secondary_transition': {'type': 'lightLeak', 'duration': 0.30, 'sfx': 'whoosh_soft'},
+        },
+        'pacing_guardrails': {
+            'min_gap_between_cards_sec': 3.5,
+            'breathing_valley_interval_sec': 12.0,
+            'breathing_valley_min_sec': 3.0,
+            'max_zoom_punches_per_15s': 2,
+            'silence_clamp_ms': [190, 240],
+            'default_jcut_ms': 220,
+            'default_punch_in_scale': 1.09,
+            'target_asl_sec': [2.8, 3.5],
+        },
+        'color_grade': {
+            'preset': 'clean_commercial',
+            'match_footage_white_balance': True,
+            'match_black_floor': True,
+        },
+        'film_finish': {
+            'grainOpacity': 0.15,
+            'halationOpacity': 0.15,
+            'vignetteStrength': 0.20,
+            'matchWhiteBalance': True,
+            'matchBlackFloor': True,
+            'lutPath': None,
+            'lutStrength': 0.32,
+        },
+        'audio_mix': {
+            'sfx_kit': 'organic_minimal',
+            'preferred_sfx': ['whoosh_soft', 'tick_muted', 'riser_soft', 'pop_subtle'],
+            'velocity_sfx': False,
+            'sfx_headroom_db': -21.0,
+            'sfx_range_db': [-24.0, -18.0],
+            'sfx_pitch_jitter': 0.04,
+            'music_volume_db': -16.5,
+            'music_duck_db': -17.5,
+            'target_lufs': -14.0,
+        },
+        'respect_brand_memory': True,
+        'default_palette': {
+            'brand_primary': '#141414',
+            'primary_accent': '#D4B475',
+            'ink': '#FFFFFF',
+            'paper_surface': '#F4F0E8',
+            'paper_ink': '#171615',
+            'surface': 'rgba(20,20,20,0.64)',
+        },
+    },
 }
+
+BUILTIN_STYLE_PACKS: dict[str, dict[str, Any]] = _PACK_DEFINITIONS
 
 
 def _clean_hex(value: Any) -> str | None:
@@ -1420,11 +1741,11 @@ def delete_custom_style_pack(data_dir: str | Path, pack_id: str) -> bool:
 
 
 def has_style_pack(pack_id: Any, data_dir: str | Path | None = None) -> bool:
-    """Return True if `pack_id` is a built-in pack or an existing custom pack in `data_dir`."""
+    """Return True if `pack_id` is a built-in pack, legacy alias, or saved custom pack in `data_dir`."""
     if not isinstance(pack_id, str) or not pack_id.strip():
         return False
     pid = pack_id.strip()
-    if pid in _PACK_DEFINITIONS:
+    if pid in _PACK_DEFINITIONS or pid in LEGACY_STYLE_PACK_ALIASES:
         return True
     if data_dir is not None:
         return pid in load_custom_style_packs(data_dir)
@@ -1434,23 +1755,27 @@ def has_style_pack(pack_id: Any, data_dir: str | Path | None = None) -> bool:
 def _resolve_pack_palette(pack: dict[str, Any], project_memory: dict[str, Any] | None) -> dict[str, Any]:
     """Resolve effective palette enforcing strict project-memory precedence when enabled."""
     palette = extract_brand_palette(project_memory)
-    extracted = pack.get('extracted_palette')
-    if isinstance(extracted, dict) and extracted:
+    fallback_palette = pack.get('extracted_palette')
+    fallback_source = 'extracted_reference'
+    if not isinstance(fallback_palette, dict) or not fallback_palette:
+        fallback_palette = pack.get('default_palette')
+        fallback_source = 'pack_default'
+    if isinstance(fallback_palette, dict) and fallback_palette:
         respect_brand = bool(pack.get('respect_brand_memory', True))
         if palette['accent_source'] != 'project_memory' or not respect_brand:
-            if _clean_hex(extracted.get('brand_primary')):
-                palette['brand_primary'] = _clean_hex(extracted['brand_primary'])
-            if _clean_hex(extracted.get('primary_accent')):
-                palette['primary_accent'] = _clean_hex(extracted['primary_accent'])
-            if _clean_hex(extracted.get('ink')):
-                palette['ink'] = _clean_hex(extracted['ink'])
-            if isinstance(extracted.get('surface'), str) and extracted['surface'].strip():
-                palette['surface'] = extracted['surface'].strip()
-            if _clean_hex(extracted.get('paper_surface')):
-                palette['paper_surface'] = _clean_hex(extracted['paper_surface'])
-            if _clean_hex(extracted.get('paper_ink')):
-                palette['paper_ink'] = _clean_hex(extracted['paper_ink'])
-            palette['accent_source'] = 'extracted_reference'
+            if _clean_hex(fallback_palette.get('brand_primary')):
+                palette['brand_primary'] = _clean_hex(fallback_palette['brand_primary'])
+            if _clean_hex(fallback_palette.get('primary_accent')):
+                palette['primary_accent'] = _clean_hex(fallback_palette['primary_accent'])
+            if _clean_hex(fallback_palette.get('ink')):
+                palette['ink'] = _clean_hex(fallback_palette['ink'])
+            if isinstance(fallback_palette.get('surface'), str) and fallback_palette['surface'].strip():
+                palette['surface'] = fallback_palette['surface'].strip()
+            if _clean_hex(fallback_palette.get('paper_surface')):
+                palette['paper_surface'] = _clean_hex(fallback_palette['paper_surface'])
+            if _clean_hex(fallback_palette.get('paper_ink')):
+                palette['paper_ink'] = _clean_hex(fallback_palette['paper_ink'])
+            palette['accent_source'] = fallback_source
     return palette
 
 
@@ -1459,7 +1784,7 @@ def list_style_packs(
     project_memory: dict[str, Any] | str | Path | None = None,
     data_dir: str | Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Return compact metadata for all 9 built-in Style Packs plus custom packs when `data_dir` is provided."""
+    """Return compact metadata for all 12 built-in Style Packs plus custom packs when `data_dir` is provided."""
     # Support both list_style_packs(include_details=...) and list_style_packs(project_memory, data_dir)
     if isinstance(include_details, dict) and project_memory is None:
         project_memory = include_details
@@ -1519,15 +1844,19 @@ def get_style_pack(
     extra_font_dirs: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     """Return a deep-copied, locally font-resolved, brand-bound Style Pack (built-in or custom)."""
+    pid = pack_id.strip() if isinstance(pack_id, str) else ''
     raw_pack: dict[str, Any] | None = None
     is_custom = False
-    if pack_id in _PACK_DEFINITIONS:
-        raw_pack = _PACK_DEFINITIONS[pack_id]
-    elif data_dir is not None:
-        custom_packs = load_custom_style_packs(data_dir)
-        if pack_id in custom_packs:
-            raw_pack = custom_packs[pack_id]
-            is_custom = True
+    if pid in _PACK_DEFINITIONS:
+        raw_pack = _PACK_DEFINITIONS[pid]
+    else:
+        if data_dir is not None:
+            custom_packs = load_custom_style_packs(data_dir)
+            if pid in custom_packs:
+                raw_pack = custom_packs[pid]
+                is_custom = True
+        if raw_pack is None and pid in LEGACY_STYLE_PACK_ALIASES:
+            raw_pack = _PACK_DEFINITIONS[LEGACY_STYLE_PACK_ALIASES[pid]]
 
     if raw_pack is None:
         raise ValueError(f'Unknown style pack {pack_id!r}; expected one of {STYLE_PACK_IDS}')
@@ -1535,6 +1864,7 @@ def get_style_pack(
     pack = copy.deepcopy(raw_pack)
     pack['custom'] = is_custom
     pack.setdefault('origin', 'custom_user' if is_custom else 'builtin')
+    pack.setdefault('respect_brand_memory', True)
 
     palette = _resolve_pack_palette(pack, project_memory)
     preferred_font = _extract_preferred_font(project_memory)

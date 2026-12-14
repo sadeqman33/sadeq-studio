@@ -1,6 +1,6 @@
 {
-  "version": 6,
-  "studio_version": "0.21.0",
+  "version": 7,
+  "studio_version": "0.22.0",
   "implemented": {
     "analysis": "chronological sampled stills + full-audio local ASR + Silero VAD pause-safe chunking + commercial-safe Apache-2.0 CTC word alignment (wav2vec2-large-xlsr-53-arabic / wav2vec2-base-960h; MMS/CC-BY-NC blocked) + local prosody emphasis/pause extraction + Whisper hallucination & timing audit (audit_transcript) + rotation-aware visual anchors & face/chest safe zones",
     "memory": "per-project PROJECT.md/STYLE.md/LEARNINGS.md + typed JSON + user overrides + strict per-project brand palette precedence (zero cross-brand bleed); decoupled data_dir precedence (SADEQ_DATA_DIR -> runtime.json['data_dir'] -> runtime.json['runtime_root']/data -> ROOT/data)",
@@ -26,8 +26,79 @@
         "resolve_review_notes",
         "extract_style_pack",
         "qa_check_export",
-        "audit_transcript"
+        "audit_transcript",
+        "elevenlabs_status",
+        "elevenlabs_list_voices",
+        "elevenlabs_generate_voiceover",
+        "elevenlabs_generate_sfx",
+        "analyze_reference_link",
+        "apply_reference_style",
+        "verify_reference_parity"
       ]
+    },
+    "reference_gateway": {
+      "status": "connected",
+      "modules": [
+        "reference_gateway.py",
+        "vision_ocr.swift",
+        "vision_ocr.py",
+        "audio_forensics.py",
+        "motion_parity.py"
+      ],
+      "endpoints": [
+        "POST /api/reference-gateway/analyze",
+        "POST /api/reference-gateway/apply",
+        "POST /api/reference-gateway/verify-parity",
+        "GET /api/reference-gateway/history",
+        "GET /ref-gateway/<ref_id>/<filename>",
+        "GET /motion-parity/<run_id>/parity_diff_sheet.png"
+      ],
+      "mcp_tools": [
+        "analyze_reference_link",
+        "apply_reference_style",
+        "verify_reference_parity"
+      ],
+      "cli_commands": [
+        "workflow.py analyze-link",
+        "workflow.py apply-reference",
+        "workflow.py verify-parity"
+      ],
+      "layers": [
+        "probe & pacing/cuts (ffprobe + scdet=t=12 + hook ASL + climax min shot + motion)",
+        "visual sheets (0-6s @ 2fps hook_strip.png + 12-frame contact_sheet.png) + color/mood/headroom",
+        "native Apple Vision Arabic+English on-screen text OCR (vision_ocr.swift / vision_ocr.py)",
+        "local audio forensics (audio_forensics.py: EBU R128 LUFS, BPM, beat-sync ratio, music bed, bass drops, SFX cues)",
+        "optional local Whisper speech transcription & prosody (speech_worker.py via .venv-asr)",
+        "archetype classification & custom Style Pack synthesis (origin='reference_gateway')",
+        "actionable clone_blueprint + Iraqi/Arabic forensic summary (summary_ar)"
+      ],
+      "storage": "<SADEQ_DATA_DIR>/.render-cache/reference-gateway/<ref_id>/ and <SADEQ_DATA_DIR>/style-packs/<pack_id>.json",
+      "motion_parity": "Closed-loop Reference-vs-Clone verification (motion_parity.py) measuring temporal motion-rhythm similarity, sub-frame cross-correlation timing lag (ms), easing/spring burst profiles (snap_cut, easeOutCubic_decel, easeInCubic_accel, easeInOut_bell, spring_overshoot, sustained_motion), audio/SFX envelope sync, luminance-arc parity, blurred structural similarity, pinpointed Arabic drift fixes, and a 3-row REF|CLONE|DIFF visual proof PNG.",
+      "safety": "Public unauthenticated URLs (Pinterest official oEmbed, no-cookie yt-dlp, direct MP4/MOV <=250MB) or read-only local files/project assets only; never bypasses login/paywalls/CAPTCHAs; never copies reference speech, footage, or commercial claims into the user's video; enforces all 4 conflict tokens, locked:true preservation, and strict brand-memory precedence."
+    },
+    "elevenlabs": {
+      "status": "connected",
+      "sdk": "@elevenlabs/elevenlabs-js",
+      "env_loader": "env_loader.py (server-side Python .env loader) + elevenlabs_client.mjs (loads .env before importing SDK)",
+      "default_tts_model": "eleven_v4",
+      "default_sfx_model": "eleven_text_to_sound_v3",
+      "default_voice_id": "JBFqnCBsd6RMkjVDRZzb",
+      "endpoints": [
+        "GET /api/elevenlabs/status",
+        "GET /api/elevenlabs/voices",
+        "POST /api/elevenlabs/tts",
+        "POST /api/elevenlabs/sfx"
+      ],
+      "mcp_tools": [
+        "elevenlabs_status",
+        "elevenlabs_list_voices",
+        "elevenlabs_generate_voiceover",
+        "elevenlabs_generate_sfx"
+      ],
+      "hosted_mcp_url": "https://api.us.elevenlabs.io/v1/mcp",
+      "mcp_config_example": "elevenlabs_mcp_config.example.json",
+      "storage": "<SADEQ_DATA_DIR>/<project_id>/voiceovers/ and <SADEQ_DATA_DIR>/<project_id>/sfx/",
+      "opt_in": "Explicit user request only; never replaces or falls back from local VoiceStudio automatically; API key stays strictly server-side in gitignored .env"
     },
     "review_loop": {
       "page_route": "/review/<project_id>/<work_id>",
@@ -56,11 +127,20 @@
         "tactile-story",
         "hairline-editorial",
         "documentary-depth",
-        "device-showcase"
+        "device-showcase",
+        "realestate-speedramp",
+        "walktalk-gold-depth",
+        "luxury-serif-authority"
       ],
+      "legacy_aliases": {
+        "custom-realestate-speedramp": "realestate-speedramp",
+        "custom-walktalk-gold-depth": "walktalk-gold-depth",
+        "custom-luxury-serif-authority": "luxury-serif-authority"
+      },
+      "craft_playbook": "skills/sadeq-studio/references/craft-playbook.md",
       "custom_style_packs": {
         "storage": "<SADEQ_DATA_DIR>/style-packs/<pack_id>.json",
-        "extractor": "extract_style_pack / POST /api/extract-style (read-only local video, project asset, or public unauthenticated URL; scdet cuts, color mood/palette, motion energy, labeled contact_sheet.png; respect_brand_memory=true default)"
+        "extractor": "analyze_reference_link / POST /api/reference-gateway/analyze (full 7-layer forensic gateway with hook_strip.png, contact_sheet.png, Apple Vision OCR, audio_forensics, optional ASR, clone_blueprint) and extract_style_pack / POST /api/extract-style (lightweight cuts/color/contact-sheet); respect_brand_memory=true default"
       },
       "macros": [
         "depth_hook_title",

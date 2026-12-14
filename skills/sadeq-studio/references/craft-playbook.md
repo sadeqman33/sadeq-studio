@@ -1,0 +1,154 @@
+# Sadeq Studio Universal Editing Craft Playbook
+
+Distilled, production-ready vertical video editing craft shipped directly with Sadeq Studio. Applies to luxury property showcases, walk-and-talk authority reels, product stories, and Arabic/English bilingual edits while preserving read-only source media, strict project-memory brand precedence, and honest native vs. `.otio` finishing boundaries.
+
+---
+
+## 1. The 3 High-Converting Luxury & Walk-and-Talk Archetypes
+
+Pick the built-in Style Pack whose pacing, camera energy, and typography match the subject's real footage and audience goal. All three ship natively in `style_packs.py`, enforce `respect_brand_memory: true`, and resolve locally installed fonts via `typography.py`.
+
+| Archetype (`style_pack` ID) | Core Feel & Use Case | Target ASL (Climax) | FPS & Shutter Feel | Loudness & Mix Bus | Signature Moves & Macros |
+|---|---|---|---|---|---|
+| **Sub-Style A — Speed-Ramp Tour** (`realestate-speedramp`) | High-energy architectural/product showcase opening with behind-subject depth hook and accelerating beat montage | `1.5–1.8s` (tightens to `0.45s` climax burst) | `24fps` cinema (`1/50s` shutter; shoot `60fps` B-roll for `50%` landings) | **`-14.0 LUFS`** (`-1.5 dBTP`); music `-14 dB` (duck `-16 dB`); SFX `-19 dBFS` (`whoosh_soft`, `thump_soft`, `riser_soft`) | `depth_hook_title`, stepped `speed: 2.5–3.0`, `whipLeft`, `camera_punch_in`, `glass_stat_card`, `lower_third` |
+| **Sub-Style B1 — Walk-and-Talk Gold Depth** (`walktalk-gold-depth`) | Warm retreating-gimbal persuasion across `3–4` sunlit architectural spaces with frosted metric pills | `2.5–3.2s` (visual interrupt every `~3s`) | `30fps` or `60fps` smooth gimbal (`1/50s` avoids `50Hz` LED flicker) | **`-14.0` to `-16.0 LUFS`**; music `-16 dB` (duck `-17 dB`); SFX `-20 dBFS` (`whoosh_soft`, `pop_subtle`, `tick_muted`, `riser_soft`) | `depth_hook_title` (`#F5E6B8` default + `headGap` Kashida), `chest_whisper` (`y=63%`), `pip_mode`, `glass_stat_card`, `whipLeft` + `lightLeak` |
+| **Sub-Style B2 — Luxury Serif Authority** (`luxury-serif-authority`) | Magazine-grade multi-location executive breakdown with calm high-contrast editorial typography | `2.8–3.5s` (clause-led multi-location rhythm) | `30fps` diffused shade or balanced daylight | **`-15.0` to `-16.0 LUFS`**; music `-16.5 dB` (duck `-17.5 dB`); SFX `-21 dBFS` (`whoosh_soft`, `tick_muted`, `riser_soft`) | `depth_hook_title` (`Kufam` + `Cairo` Light + `Gilda Display`), `hairline_frame`, dual dark-glass comparison cards, `rtl_checklist`, `rackFocus` |
+
+### Quantitative 3-Act Tension Arcs
+
+1. **Act 1 — Opening Hook (`0.0–4.5s`):**
+   - Trigger the first visual beat inside `0.0–0.3s`: a behind-subject `depthTitle` in upper headroom or an undeniable visual proof shot (never *"Hello guys, welcome back..."*).
+   - Fire the first kinetic interrupt, camera cut, or proof cutaway by `1.5–3.5s` (or `5.5s` max when building to an on-set clean-plate bass drop).
+2. **Act 2 — Escalating Proof & Rhythm (`4.5s` → final `6s`):**
+   - *Sub-Style A:* Alternate `2.5×–3.0×` muted speed-burst transit clips with `1.0×` hero detail reveals (`camera_punch_in` + `thump_soft`), drop one mid-reel `glass_stat_card` price/spec interrupt, then tighten cuts to `0.45–0.70s` for a `<= 12s` climax burst.
+   - *Sub-Style B1 / B2:* Walk across `3–5` distinct physical spaces (`~7–11s` per act) so architecture refreshes visual interest naturally; pair each act with at most one proof macro (`glass_stat_card`, `pip_mode`, `hairline_frame`, or `rtl_checklist`) separated by clean breathing valleys.
+3. **Act 3 — Calm Resolution & Conversion Outro (final `3–6s`):**
+   - De-escalate kinetic rhythm with one warm `lightLeak` or `rackFocus` into a calm direct-to-camera CTA + `lower_third`, resolving onto a `1.8–3.0s` blurred-frame or monogram outro carried by an L-cut music tail.
+
+### Native Automation vs. DaVinci `.otio` Handoff Boundary
+
+| Capability | Execution Tier | Workflow Rule |
+|---|---|---|
+| Behind-subject cutouts, Smart Kashida `headGap`, frosted glass cards, 1px hairline frames, RTL checklists, `whipLeft`/`lightLeak`/`rackFocus`, Metal `CIAffineTransform` camera motion, J/L audio bridges, `-14 LUFS` mix | **100% Native** | Compile via `style_compiler.compile_edit_spec()` and render via `hybrid_renderer.py`. |
+| Clean-plate subject vanish, identical-axis doorway/construction match-cuts | **On-Set Capture + Native Cut** | Capture locked empty clean plate (`>= 1s`) or matched camera axis on set; cut natively with `cut` + `thump_soft`. |
+| Continuous optical-flow Bezier speed curves (`300–600%`), 3D planar camera tracking, 3D satellite maps | **External VFX / `.otio` Handoff** | Approximate speed bursts natively via stepped clip speeds (`1.0 → 2.5 → 3.0 → 1.0`), OR export `.otio` via `otio_export.py` for DaVinci Resolve finishing. |
+
+---
+
+## 2. The 70 / 20 / 10 Transition Budget
+
+Luxury editing hides its seams instead of spamming plugin transitions. Allocate every edit point strictly within this budget:
+
+| Share | Transition Class | Sadeq Studio Primitives | Exact Timing & Craft Guardrail |
+|---|---|---|---|
+| **70%** | Clean Beat & Clause Cuts | `cut` (beat-locked or axis match-cut) | `0ms` seam; cut `0–2 frames` ahead of musical transients or spoken clause breaks; alternate shot scales (`Wide → Detail → Medium`) or match horizon within `±3%`. |
+| **20%** | Directional & Optical Motion | `whipLeft`, `whipRight`, `rackFocus`, `matte` | Whip blur strictly **`130–230ms` (`4–7 frames` at `30fps`)** matching real camera pan (prefer `whipLeft` in Arabic RTL flow; never `> 300ms`). `rackFocus` `260–350ms` (`0 → 22px → 0`). `matte` `200–380ms`. |
+| **10%** | Warm Optical Accents | `lightLeak` (35mm film-burn / exposure bloom) | `180–360ms` (`6–11 frames`) warm amber screen-blend flash across major act pivots or pre-outro resolution. Cap strictly at **1–2 flashes per reel**. |
+
+### Motion Physics & Restraint Rules
+- **One Mechanism Per Cut:** Never stack whip blur + light leak + chromatic glitch + bass boom on a single cut. Pair **one** optical move with **one** calibrated SFX (`-24..-18 dBFS`).
+- **Damped Physical Springs (`motion_math.py`):** Ban linear keyframes. Use `editorial_settle` (`<= 2%` overshoot, `260–320ms`, Sub-Style B2), `snappy_card` (`4–6%` overshoot, `220–260ms`, Sub-Style B1 & frosted UI), or `kinetic_pop` (`6–9%` overshoot, `180–220ms`, Sub-Style A). Make exits `40–50%` faster than entrances.
+- **Zero Amateur Traps:** Ban 3D cube spins, muddy `> 300ms` whip smears, and stretching `24/30fps` footage below `50%` speed.
+
+---
+
+## 3. 3-Plane Z-Depth Compositing & Headroom Rule
+
+Build unmistakable spatial depth across three clean Z-planes on a `1080×1920` (`9:16`) canvas:
+
+| Z-Plane | Layer Role | Canvas Envelope | Technical & Visual Craft Spec |
+|---|---|---|---|
+| **Plane 1 — Background** | Base camera plate | `0–100%` | On bright outdoor skies, pull blue-sky luminance `-15%` to `-25%` so white (`#FFFFFF`) or champagne (`#F5E6B8`) depth text hits `>= 4.5:1` WCAG contrast cleanly. |
+| **Plane 2 — Behind Subject** | `depthTitle`, `glassArch` | **Upper 35% Headroom** (`y = 14..36%`) | Frame presenter in lower `60–65%`. Let head/shoulders occlude `10–28%` of the display word — **never** bury `> 35%` of critical letterforms. |
+| **Plane 3 — Foreground** | Subject matte + `caption_track` + proof cards | Captions **`y = 56..70%`**, **`x < 85%`** | Apple Vision matte (`vision_cutout.py`) with hair decontamination (`--decontaminate`), `1.5–3.0px` feather, `-0.5px` edge choke to kill bright-sky halos. |
+
+### Smart Arabic Kashida `headGap` (`headGap: true` + `headBox`)
+When a `behind_subject` Arabic title crosses behind the presenter's head, `vision_cutout` passes `headBox` coordinates into Chromium HarfBuzz baking before rasterization:
+- **Multi-word headlines (`>= 2` words):** Inserts a balanced RTL `word_gap` around `headBox.cx` so words flank the head (`فيلا` [head] `القصر`).
+- **Single-word headlines:** Inserts `2..8` Arabic Kashida glyphs (`U+0640`) strictly after a valid **dual-joining** letter (`ب ت ث ج ح خ س ش ص ض ط ظ ع غ ف ق ك ل م ن ه ي ئ پ چ گ ک ی ہ`) followed by a right-joining letter.
+- **Strict Typographic Guards:** **NEVER** insert Kashida after non-left-joining letters (`ا أ إ آ ٱ د ذ ر ز ژ و ؤ ة ى ء`) and **NEVER** break `لا / لأ / لإ / لآ / لٱ` ligatures. If a single short word has no legal seam, pair it into two punchy words.
+
+### Safe Zones, Overlay Ceiling & Face Avoidance
+- **Whisper Chest Safe Zone:** Lock `caption_track` inside `y = 56..70%` (default `63%`), centered around `x = 46%` with `maxWidth <= 76%` (right edge `<= 84% < 85%`), clearing both the speaker's face (`cy ≈ 32%`) and vertical right-edge platform controls / bottom caption chrome (`y > 70%`).
+- **Two-Plane Overlay Ceiling:** Show at most **2 active overlay layers** simultaneously (e.g., 1 behind-subject title OR 1 proof card + 1 quiet chest whisper); clear overlays during `< 1.2s` speed-ramp climaxes.
+- **Face & Caption Clearance:** Keep foreground proof cards `>= 9.5%` vertically above chest captions and off the detected `face_box`.
+
+---
+
+## 4. Arabic & Iraqi RTL Anti-Defect Rules
+
+Every Arabic or bilingual work MUST enforce these Chromium Blink + HarfBuzz + `timeline_v2` invariants:
+
+1. **Whole-Word Motion Only (`whole_word_only: true`):** Arabic is a connected cursive script whose glyphs reshape by position (initial/medial/final/isolated). **Never** animate per-letter staggers, **never** apply positive `letter-spacing`, and **never** apply synthetic CSS `font-style: italic` to Arabic text. Create editorial contrast via **weight + family pairing** (`Kufam 800` vs `Cairo 300`, or `Alexandria 900` vs `400`).
+2. **Composite & Optical Hygiene:** Render every Arabic overlay with `dir="rtl"`, `isolation: isolate`, optical Arabic scale **`1.10×`**, and **`line-height: 1.42`** so ascenders, diacritics, and stacked lines never clip or show alpha-overlap seams.
+3. **Mandatory BiDi Isolation (`<bdi dir="ltr">`) + `tabular-nums`:** Mixing unisolated numbers, signs, currencies, or Latin units inside RTL copy flips visual order (turning `+79%؟` into broken `؟%79` or `2s` into `s2`). Wrap EVERY numeric/currency/unit/phone token in `<bdi dir="ltr">` (`timeline_v2.wrap_bidi_rtl`) and apply `font-variant-numeric: tabular-nums` on counters:
+
+| Source String | Safe Isolated Output | Rule / Edge Case |
+|---|---|---|
+| `الدفعة الأولى 15% فقط` | `الدفعة الأولى <bdi dir="ltr">15%</bdi> فقط` | `%` stays locked to `15` inside the LTR island. |
+| `الأسعار ارتفعت +79%؟` | `الأسعار ارتفعت <bdi dir="ltr">+79%</bdi>؟` | Prevents flipped `؟%79` punctuation inversion. |
+| `أول 2s بدقة 4K` | `أول <bdi dir="ltr">2s</bdi> بدقة <bdi dir="ltr">4K</bdi>` | Digit+Latin unit suffixes never reverse to `s2`. |
+| `المساحة 300م² صافي` | `المساحة <bdi dir="ltr">300</bdi>م² صافي` | Arabic unit `م²` naturally follows `300` in RTL. |
+| `سعر المتر $980/m²` | `سعر المتر <bdi dir="ltr">$980/m²</bdi>` | **Superscript `²` rule:** write explicit `<bdi dir="ltr">$980/m²</bdi>` (idempotent) or `$980 للمتر` so `²` stays inside the LTR island. |
+
+4. **Uniform Numeral Script:** Never mix Western (`0–9`) and Eastern (`٠–٩`) numerals on the same card. Use Western `0–9` for financial/commercial KPI reels and reserve Eastern `٠–٩` strictly for tactile heritage/editorial pieces.
+5. **Syntactic Chunking & "One Loud Word":** Source captions strictly from `aligned_transcript` (zero fabricated words) in **2–4 word bursts** (`<= 28` chars in 9:16) with at most **1 emphasized word** per burst. Never strand prepositions/particles (`في`, `على`, `من`, `إلى`, `حتى`, `لا`, `ما`, `بس`, `اللي`, `مو`, `هاي`) at line ends and never detach `الـ` from its noun.
+6. **RTL Spatial Card Mirroring & Natural Iraqi Copy:** Anchor card icons, avatars, and numbered checklist badges on the **right edge** (`rtl_checklist`, `lower_third`, `glass_stat_card`). For dual Z-plane comparisons, place the behind-shoulder label upper-right and the foreground contrast card mid-left. Preserve Iraqi orthography (`چ`, `گ`, `پ`, `ڤ`) verbatim and write crisp conversational Arabic instead of stiff translated templates; ban karaoke highlight boxes and emoji clutter.
+
+### Verified Local Arabic + Latin Font Pairings (`typography.py`)
+- **Speed-Ramp Architectural (`realestate-speedramp`):** `Noto Kufi Arabic` (`900`/`800`) + `Alexandria` (`400`) + `Montserrat`.
+- **Warm Walk-and-Talk (`walktalk-gold-depth`):** `Alexandria` (`900`/`800`) + `Noto Sans Arabic` (`400`) + `Montserrat`.
+- **Editorial Authority (`luxury-serif-authority`):** `Kufam` (`800`) + `Cairo` (`300` Light whisper; note `Cairo` lacks `800`, use `700`/`900`) + `Gilda Display`.
+
+---
+
+## 5. Anti-AI Realism Checklist
+
+Verify every item below before approving or exporting a finished timeline:
+
+- [ ] **Brand Precedence & Wardrobe/Room Palette Lock:** Project-memory brand colors ALWAYS override pack defaults (`respect_brand_memory: true`, zero cross-brand bleed). Only when a project has no saved brand palette, harmonize accent text to wardrobe or architectural stone (`#F5E6B8` cream-gold with beige/travertine, `#FFFFFF` over pulled-down daylight skies, `#141414` + `#D4B475` in dark stone/glass venues). Keep drywall/marble white balance within `±200K` across cuts; zero teal-and-orange LUTs or neon RGB text.
+- [ ] **Matched Black Floor & Post-Composite Film Finish:** Bind graphic black floor (`p5`) and white point (`p95`) to real footage. Apply restrained post-composite 35mm film grain (`0.08–0.18`, lowest on architectural finishes so surfaces stay honest), soft highlight halation (`0.08–0.24`), and gentle vignette (`0.14–0.30`) across the final composite so graphics live inside the camera lens.
+- [ ] **Natural Micro-Breaths (`180–240ms`):** Clamp dead-air silences (`> 550ms`) to **`180–240ms`** with `15ms` click-free crossfades — **never** chop speech to `0ms` robotic jump-cuts.
+- [ ] **J/L Audio Bridges (`150–320ms`) & Broadcast Mix:** Lead voice `180–240ms` across visual room cuts (`audioLeadMs`) and trail ambience/music `150–320ms` (`audioLagMs`). Master to **`-14` to `-16 LUFS`** (`-1.0..-1.5 dBTP`), sidechain-duck music `-14` to `-17.5 dB` under voice, and hold SFX strictly between **`-24` and `-18 dBFS`** with `±4%` pitch jitter.
+- [ ] **Anti-Fatigue Pacing & Breathing Valleys:** Maintain `2.5–3.5s` cooldowns between foreground cards, preserve `>= 2.0–3.0s` card-free breathing valleys every `12s`, and cap camera zoom punches at `<= 2` per `15s` (`<= 3` during short speed-ramp climaxes).
+- [ ] **Motivated Visual Metaphors Only:** Every card, PiP cutaway, or camera push must answer a spoken noun, number, or musical beat (`±100ms` sync; max **1** active metaphor). Ban arbitrary looping zooms, unfeathered cutouts, and floating stock stickers.
+- [ ] **Branded Blurred-Frame / Monogram Outro:** Never cut abruptly mid-syllable. Resolve cleanly via a warm `lightLeak` or `dissolve` onto a **`1.8–3.0s`** Gaussian-blurred final frame (`18–26px` blur, `-25%..-35%` luma) or clean monogram slate with one clear CTA and a gentle L-cut musical tail.
+
+---
+
+## 6. Broadcast Audio Bus & 12 Built-In Pack Selector
+
+### Broadcast Audio Mix Bus Targets (`48kHz` Stereo)
+
+| Mix Bus | Speed-Ramp Tour (`Sub-Style A`) | Walk-and-Talk & Authority (`Sub-Styles B1/B2`) | Processing & Guardrail |
+|---|---|---|---|
+| **Dialogue / VO** | `-14.0` to `-12.0 LUFS` (hook & CTA) | **`-16.0` to `-14.5 LUFS`** continuous | High-pass `80–95Hz`, gentle de-ess, `3:1` soft compression |
+| **Music Bed** | `-15.5` to `-13.5 LUFS` (full B-roll swell) | **`-26.0` to `-22.0 LUFS`** under speech | Sidechain duck `-14` to `-17.5 dB` (`attack 30ms`, `release 280ms`) |
+| **SFX Accents** | `-20.0` to `-18.0 dBFS` peaks | **`-24.0` to `-19.0 dBFS`** peaks | Band-limit harsh whooshes at `2.2–3.0kHz`, `±4%` pitch jitter |
+| **Master Output** | **`-14.0 LUFS`**, `-1.5 dBTP` | **`-14.0` to `-16.0 LUFS`**, `-1.5 dBTP` | EBU R128 `loudnorm` (`LRA=11`); zero clipping above speech |
+
+### All 12 Built-In Sadeq Studio Style Packs
+
+| # | Built-In Pack ID | Arabic Name | Primary Creative Role | Default Transition & Finish |
+|---|---|---|---|---|
+| 1 | `studio-wall-depth` | عمق الجدار | Talking-head founder hooks with behind-subject geometric type | `rackFocus` · `natural` |
+| 2 | `editorial-spotlight` | تغطية تحريرية | Brand stories & architecture promos with corner-tick frames | `lightLeak` · `warm_editorial` |
+| 3 | `podcast-rhythm` | إيقاع البودكاست | Interview clips, stat hooks, RTL lower-thirds, J-cut bridges | `cut` + `220ms` J-cut · `podcast_amber` |
+| 4 | `glass-clarity` | بطاقات زجاجية | Service/business explainers with frosted KPI counters & checklists | `whipRight` · `clean_commercial` |
+| 5 | `lounge-prestige` | فخامة داكنة | High-ticket offers with behind-subject frosted glass arch | `dissolve` · `moody_lounge` |
+| 6 | `tactile-story` | قصة ورقية | Voiceover stories & photo essays with tactile paper cards | `whipRight` · `tactile_warm` |
+| 7 | `hairline-editorial` | خط شعرة تحريري | Minimalist 1px hairline essays with whisper chest captions | `dissolve` · `warm_editorial` |
+| 8 | `documentary-depth` | وثائقي عميق | Mini-docs with Smart Kashida `headGap` & subtle handheld drift | `rackFocus` · `warm_editorial` |
+| 9 | `device-showcase` | عرض تطبيقات | 3D-tilted phone/laptop UI demos with velocity-driven clicks | `whipRight` · `crisp_tech` |
+| 10 | `realestate-speedramp` | تور عقاري سبيد-رامب | Sub-Style A: `24fps`-feel beat-synced property speed-ramp tours | `whipLeft` · `clean_commercial` |
+| 11 | `walktalk-gold-depth` | مشي وحوار عمق ذهبي | Sub-Style B1: `2.5–3.2s` warm `#F5E6B8` walk-and-talk depth reels | `lightLeak` / `whipLeft` · `warm_editorial` |
+| 12 | `luxury-serif-authority` | سلطة تحريرية فاخرة | Sub-Style B2: `2.8–3.5s` `Kufam`/`Cairo`/`Gilda` editorial advisory | `rackFocus` / `lightLeak` · `clean_commercial` |
+
+> **Legacy Alias Compatibility:** References to `custom-realestate-speedramp`, `custom-walktalk-gold-depth`, and `custom-luxury-serif-authority` automatically resolve via `style_packs.get_style_pack()` / `has_style_pack()` to built-in packs #10–#12 whenever no custom override file exists in the local data directory.
+
+### Pre-Flight Compilation & Manual-Edit Safety
+- **Read-Only Media:** Never write temp caches, mattes, or exports beside original footage; persist strictly inside the configured local data directory.
+- **Zero Fabricated Speech:** Keep `captions.source` locked to `"aligned_transcript"` backed by real word timestamps.
+- **Editable Timelines:** Compile through `style_compiler.compile_edit_spec()` to produce an independent `sadeq.timeline.v2` work that preserves user `locked: true` layers and optimistic conflict tokens (`work_id`, `memory_revision`, `base_fingerprint`, `asset_fingerprints`), and use `patch_beat()` for surgical follow-up tweaks.
+
+

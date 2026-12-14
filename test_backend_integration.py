@@ -17,11 +17,13 @@ import launch_local
 import project_memory as pm
 import render_settings as rs
 import server
+import reference_gateway as rg
 import style_extractor as sx
 import style_packs as sp
 import video_library as vl
 import video_works as works
 import vision_cutout as vc
+import vision_ocr as vocr
 import workflow
 
 
@@ -226,7 +228,7 @@ class BackendIntegrationTests(unittest.TestCase):
 
     def test_style_packs_and_project_memory_brand_isolation(self):
         generic = self.client.call('/api/style-packs')
-        self.assertEqual(generic['count'], 9)
+        self.assertEqual(generic['count'], 12)
         ids = [pack['id'] for pack in generic['style_packs']]
         self.assertEqual(tuple(ids), sp.STYLE_PACK_IDS)
         self.assertEqual(generic['style_packs'][0]['palette']['accent_source'], 'neutral_fallback')
@@ -398,7 +400,10 @@ class BackendIntegrationTests(unittest.TestCase):
     def test_hybrid_health_produce_real_export_preflight_sheet_and_csrf(self):
         health = self.client.call('/api/health')
         self.assertTrue(health['hybrid'])
-        self.assertEqual(health['style_packs'], 9)
+        self.assertEqual(health['style_packs'], 12)
+        self.assertEqual(health['builtin_style_packs'], 12)
+        self.assertTrue(health['reference_gateway'])
+        self.assertEqual(health['vision_ocr'], bool(vocr.is_available()))
         self.assertTrue(health['review_page'])
         self.assertTrue(health['export_qa'])
         self.assertTrue(health['style_extractor'])
@@ -723,7 +728,7 @@ if (!hCall.includes('تحديث سريع')) throw new Error('calloutFrame kicker
     def test_workflow_cli_new_subcommands_and_wait_flag(self):
         # 1. style-packs & fonts
         packs_out = self._run_cli('style-packs', '--project', self.p['id'])
-        self.assertEqual(packs_out['count'], 9)
+        self.assertEqual(packs_out['count'], 12)
         fonts_out = self._run_cli('fonts', '--arabic-only')
         self.assertGreater(fonts_out['count'], 0)
 
@@ -776,7 +781,7 @@ if (!hCall.includes('تحديث سريع')) throw new Error('calloutFrame kicker
         # New Wave 1/2/3 notices
         self.assertIn('vision_cutout', src_doc)
         self.assertIn('hybrid_renderer', src_doc)
-        self.assertEqual(len(sp.STYLE_PACK_IDS), 9)
+        self.assertEqual(len(sp.STYLE_PACK_IDS), 12)
         self.assertTrue(set(src_doc['style_packs']['packs']).issubset(set(sp.STYLE_PACK_IDS)))
 
     def test_data_dir_resolution_precedence_launch_local_and_server(self):
@@ -973,14 +978,14 @@ if (!hCall.includes('تحديث سريع')) throw new Error('calloutFrame kicker
         st_bad, _, _ = self._raw_request('/style-extract/..%2F..%2Fetc/contact_sheet.png')
         self.assertIn(st_bad, (400, 404))
 
-        # 2. /api/style-packs & /api/health now include the custom pack (9 + 1 = 10)
+        # 2. /api/style-packs & /api/health now include the custom pack (12 + 1 = 13)
         packs_list = self.client.call(f'/api/style-packs?project={self.p["id"]}')
-        self.assertEqual(packs_list['count'], 10)
+        self.assertEqual(packs_list['count'], 13)
         custom_entry = next(pk for pk in packs_list['style_packs'] if pk['id'] == pack1_id)
         self.assertTrue(custom_entry['custom'])
         self.assertEqual(custom_entry['contact_sheet_url'], ext1['contact_sheet_url'])
         self.assertEqual(custom_entry['palette']['brand_primary'], '#112233')
-        self.assertEqual(self.client.call('/api/health')['style_packs'], 10)
+        self.assertEqual(self.client.call('/api/health')['style_packs'], 13)
 
         # 3. Compile spec, patch beat, and creation.py all work with custom pack!
         custom_spec = self._sample_spec_payload(dry_run=False)
@@ -1033,7 +1038,7 @@ if (!hCall.includes('تحديث سريع')) throw new Error('calloutFrame kicker
         # Second delete returns 404
         st_missing, _, _ = self._raw_request('/api/style-packs/delete', {'pack_id': pack2_id})
         self.assertEqual(st_missing, 404)
-        self.assertEqual(self.client.call('/api/health')['style_packs'], 9)
+        self.assertEqual(self.client.call('/api/health')['style_packs'], 12)
 
     def test_export_qa_audit_transcript_and_head_box_wiring(self):
         comp = self.client.call('/api/compile-spec', self._sample_spec_payload(dry_run=False))
@@ -1136,6 +1141,272 @@ if (!hCall.includes('تحديث سريع')) throw new Error('calloutFrame kicker
         r_aud = self._run_cli('audit-transcript', '--project', self.p['id'], '--asset', self.aid1)
         self.assertTrue(r_aud['ok'])
         self.assertEqual(r_aud['audit']['status'], 'pass')
+
+    def test_reference_gateway_analyze_history_media_and_apply_lifecycle(self):
+        # 1. Cross-origin CSRF rejected on both gateway POST routes
+        for route, body in [
+            ('/api/reference-gateway/analyze', {'video_path': str(self.clip1)}),
+            ('/api/reference-gateway/apply', {'project_id': self.p['id'], 'style_pack': 'realestate-speedramp', 'asset_ids': [self.aid1]}),
+        ]:
+            st_csrf, _, _ = self._raw_request(route, body, headers={'Origin': 'http://evil.example'})
+            self.assertEqual(st_csrf, 403, f'CSRF should reject {route}')
+
+        # 2. Analyze local video via POST /api/reference-gateway/analyze
+        analyzed = self.client.call('/api/reference-gateway/analyze', {
+            'video_path': str(self.clip1),
+            'name': 'مرجع بغداد العقاري',
+            'pack_id': 'baghdad-ref-gw',
+            'run_ocr': True,
+            'run_audio_dsp': True,
+            'run_asr': False,
+            'save_style_pack': True,
+            'respect_brand_memory': True,
+        }, timeout=120)
+        self.assertTrue(analyzed['ok'])
+        ref_id = analyzed['ref_id']
+        self.assertEqual(analyzed['title'], 'مرجع بغداد العقاري')
+        self.assertEqual(analyzed['source_type'], 'local')
+        self.assertIsInstance(analyzed['elapsed_ms'], (int, float))
+        self.assertEqual(analyzed['hook_strip_url'], f'/ref-gateway/{ref_id}/hook_strip.png')
+        self.assertEqual(analyzed['contact_sheet_url'], f'/ref-gateway/{ref_id}/contact_sheet.png')
+        self.assertEqual(analyzed['visuals']['hook_strip_url'], analyzed['hook_strip_url'])
+        self.assertEqual(analyzed['visuals']['contact_sheet_url'], analyzed['contact_sheet_url'])
+        self.assertTrue(Path(analyzed['hook_strip_path']).resolve().is_relative_to((server.DATA / '.render-cache' / 'reference-gateway').resolve()))
+        self.assertTrue(Path(analyzed['contact_sheet_path']).resolve().is_relative_to((server.DATA / '.render-cache' / 'reference-gateway').resolve()))
+        self.assertEqual(analyzed['saved_pack']['origin'], 'reference_gateway')
+        self.assertIn('clone_blueprint', analyzed)
+        self.assertIn('summary_ar', analyzed)
+        # Source media strictly read-only
+        self.assertEqual(hashlib.sha256(self.clip1.read_bytes()).hexdigest(), self.clip1_hash)
+
+        # 3. Serve hook_strip.png & contact_sheet.png safely via /ref-gateway/<ref_id>/<file>
+        for url in (analyzed['hook_strip_url'], analyzed['contact_sheet_url']):
+            st_img, hdrs_img, png_bytes = self._raw_request(url)
+            self.assertEqual(st_img, 200)
+            self.assertEqual(hdrs_img.get('Content-Type'), 'image/png')
+            self.assertTrue(png_bytes.startswith(b'\x89PNG\r\n\x1a\n'))
+
+        # Strict path-traversal & allowlist rejection on /ref-gateway/
+        for bad_url, allowed_codes in [
+            ('/ref-gateway/..%2F..%2Fetc/hook_strip.png', (400, 403)),
+            ('/ref-gateway/../hook_strip.png', (400, 403)),
+            (f'/ref-gateway/{ref_id}/analysis.json', (403,)),
+            (f'/ref-gateway/{ref_id}/source_ref.mp4', (403,)),
+            ('/ref-gateway/nonexistent_ref_404/hook_strip.png', (404,)),
+        ]:
+            st_bad, _, _ = self._raw_request(bad_url)
+            self.assertIn(st_bad, allowed_codes, f'unexpected status {st_bad} for {bad_url}')
+
+        # Symlink escape inside reference-gateway cache rejected
+        escape_dir = rg.gateway_cache_dir(server.DATA) / 'symlink_escape'
+        escape_dir.mkdir(parents=True, exist_ok=True)
+        outside_file = self.root / 'secret.png'
+        outside_file.write_bytes(b'\x89PNG\r\n\x1a\nsecret')
+        (escape_dir / 'hook_strip.png').symlink_to(outside_file)
+        st_sym, _, _ = self._raw_request('/ref-gateway/symlink_escape/hook_strip.png')
+        self.assertEqual(st_sym, 403)
+
+        # 4. /api/style-packs exposes gateway custom pack with working /ref-gateway/ preview URLs & brand colors
+        packs_proj = self.client.call(f'/api/style-packs?project={self.p["id"]}')
+        gw_pack = next(pk for pk in packs_proj['style_packs'] if pk['id'] == analyzed['saved_pack']['id'])
+        self.assertEqual(gw_pack['contact_sheet_url'], analyzed['contact_sheet_url'])
+        self.assertEqual(gw_pack['hook_strip_url'], analyzed['hook_strip_url'])
+        self.assertEqual(gw_pack['palette']['brand_primary'], '#112233')
+        self.assertEqual(gw_pack['palette']['primary_accent'], '#FF6600')
+
+        # 5. GET /api/reference-gateway/history & detail route
+        hist = self.client.call('/api/reference-gateway/history')
+        self.assertTrue(hist['ok'])
+        self.assertEqual(hist['count'], 1)
+        self.assertEqual(len(hist['items']), 1)
+        self.assertEqual(hist['items'][0]['ref_id'], ref_id)
+        self.assertEqual(hist['items'][0]['hook_strip_url'], analyzed['hook_strip_url'])
+        self.assertEqual(hist['items'][0]['contact_sheet_url'], analyzed['contact_sheet_url'])
+
+        detail = self.client.call(f'/api/reference-gateway/history/{ref_id}')
+        self.assertTrue(detail['ok'])
+        self.assertEqual(detail['ref_id'], ref_id)
+        self.assertEqual(detail['hook_strip_url'], analyzed['hook_strip_url'])
+
+        # 6. Analyze via project_id + asset_id, plus ReferenceSourceError handling on gated URL
+        by_asset = self.client.call('/api/reference-gateway/analyze', {
+            'project_id': self.p['id'],
+            'asset_id': self.aid2,
+            'run_ocr': False,
+            'run_audio_dsp': True,
+            'run_asr': False,
+            'save_style_pack': False,
+        }, timeout=120)
+        self.assertTrue(by_asset['ok'])
+        self.assertIsNone(by_asset['saved_pack'])
+
+        with patch.object(
+            rg,
+            'analyze_reference',
+            side_effect=rg.ReferenceSourceError('gated_url', 'رابط محمي', 'Gated URL rejected'),
+        ):
+            st_gated, _, raw_gated = self._raw_request('/api/reference-gateway/analyze', {'url': 'https://example.com/private.mp4'})
+            self.assertEqual(st_gated, 400)
+            gated_json = json.loads(raw_gated)
+            self.assertFalse(gated_json['ok'])
+            self.assertEqual(gated_json['code'], 'gated_url')
+
+        # 7. POST /api/reference-gateway/apply — enforce ALL 4 conflict tokens!
+        ctx = self.client.context(self.p['id'], [self.aid1, self.aid2])
+        apply_payload = {
+            'project_id': self.p['id'],
+            'ref_id': ref_id,
+            'asset_ids': [self.aid1, self.aid2],
+            'work_id': ctx['active_work_id'],
+            'memory_revision': ctx['memory_revision'],
+            'base_fingerprint': ctx['base_fingerprint'],
+            'asset_fingerprints': ctx['asset_fingerprints'],
+            'aspect': '9:16',
+            'custom_headline': 'عنوان مشروعي الحقيقي',
+            'custom_kicker': 'عرض حصري',
+        }
+        for field, bad_val in [
+            ('memory_revision', 999),
+            ('base_fingerprint', 'stale-ref-fp'),
+            ('work_id', 'bbbbbbbbbbbb'),
+            ('asset_fingerprints', {self.aid1: 'bad-sha', self.aid2: ctx['asset_fingerprints'][self.aid2]}),
+        ]:
+            bad_req = copy.deepcopy(apply_payload)
+            bad_req[field] = bad_val
+            st_bad_tok, _, body_bad_tok = self._raw_request('/api/reference-gateway/apply', bad_req)
+            self.assertEqual(st_bad_tok, 409, f'apply should reject stale {field} with 409')
+            self.assertFalse(json.loads(body_bad_tok)['ok'])
+
+        for missing_field in ('memory_revision', 'base_fingerprint', 'asset_fingerprints'):
+            miss_req = copy.deepcopy(apply_payload)
+            miss_req.pop(missing_field)
+            st_miss, _, _ = self._raw_request('/api/reference-gateway/apply', miss_req)
+            self.assertEqual(st_miss, 400, f'apply should reject missing {missing_field}')
+
+        # Busy job guard
+        server.JOBS[self.p['id']] = {'running': True}
+        with self.assertRaisesRegex(ValueError, 'الحالية'):
+            self.client.call('/api/reference-gateway/apply', apply_payload)
+        server.JOBS.pop(self.p['id'])
+
+        # 8. Valid apply hydrates sidecar transcripts, persists editable Timeline v2, mirrors fingerprints
+        applied = self.client.call('/api/reference-gateway/apply', apply_payload)
+        self.assertTrue(applied['ok'])
+        self.assertEqual(applied['errors'], [])
+        self.assertGreaterEqual(applied['compiled_ms'], 0.0)
+        self.assertEqual(applied['edit_fingerprint'], applied['base_fingerprint'])
+        self.assertEqual(applied['style_pack'], analyzed['saved_pack']['id'])
+        wid1 = applied['work_id']
+        self.assertEqual(applied['review_url'], f'/review/{self.p["id"]}/{wid1}')
+        self.assertFalse(applied['grounding']['reference_speech_copied'])
+        self.assertFalse(applied['grounding']['reference_footage_copied'])
+        self.assertTrue(applied['grounding']['captions_grounded_in_user_transcript'])
+        self.assertTrue(applied['work']['caption_track']['phrases'])
+        caption_joined = ' '.join(p['text'] for p in applied['work']['caption_track']['phrases'])
+        self.assertIn('80%', caption_joined)
+
+        saved_after = server.project(self.p['id'])
+        self.assertEqual(saved_after['active_work_id'], wid1)
+        self.assertEqual(saved_after['style_pack'], analyzed['saved_pack']['id'])
+        self.assertEqual(saved_after['draft_origin'], 'reference_gateway')
+        self.assertTrue(saved_after['timeline'])
+
+        # 9. Add a manual locked: true layer, then re-apply via style_pack only -> locked layer survives!
+        manual_locked = {
+            'id': 'reflock99001',
+            'type': 'text',
+            'name': 'طبقة محمية',
+            'text': 'ملاحظة يدوية ثابتة',
+            'start': 0.0,
+            'end': 1.2,
+            'x': 20.0,
+            'y': 18.0,
+            'width': 40.0,
+            'font': 'Alexandria',
+            'fontSize': 46.0,
+            'color': '#FFFFFF',
+            'locked': True,
+            'enabled': True,
+        }
+        saved_after['layers'].append(manual_locked)
+        server.save(saved_after)
+
+        ctx2 = self.client.context(self.p['id'], [self.aid1])
+        re_applied = self.client.call('/api/reference-gateway/apply', {
+            'project_id': self.p['id'],
+            'style_pack': 'luxury-serif-authority',
+            'asset_ids': [self.aid1],
+            'work_id': wid1,
+            'memory_revision': ctx2['memory_revision'],
+            'base_fingerprint': ctx2['base_fingerprint'],
+            'asset_fingerprints': ctx2['asset_fingerprints'],
+            'aspect': '9:16',
+            'custom_headline': 'سلطة فاخرة',
+        })
+        self.assertTrue(re_applied['ok'])
+        self.assertEqual(re_applied['work_id'], wid1)
+        self.assertEqual(re_applied['style_pack'], 'luxury-serif-authority')
+        self.assertEqual(re_applied['edit_fingerprint'], re_applied['base_fingerprint'])
+        final_p = server.project(self.p['id'])
+        self.assertEqual(final_p['style_pack'], 'luxury-serif-authority')
+        locked_hits = [l for l in final_p['layers'] if l.get('id') == 'reflock99001']
+        self.assertEqual(len(locked_hits), 1)
+        self.assertTrue(locked_hits[0]['locked'])
+        self.assertEqual(locked_hits[0]['text'], 'ملاحظة يدوية ثابتة')
+
+    def test_workflow_cli_reference_gateway_commands(self):
+        # 1. workflow.py analyze-link <local_path> --name ... --no-asr --no-ocr
+        al_out = self._run_cli(
+            'analyze-link', str(self.clip1),
+            '--name', 'CLI Ref Style',
+            '--no-asr', '--no-ocr',
+        )
+        self.assertTrue(al_out['ok'])
+        ref_id = al_out['ref_id']
+        self.assertEqual(al_out['hook_strip_url'], f'/ref-gateway/{ref_id}/hook_strip.png')
+        self.assertEqual(al_out['contact_sheet_url'], f'/ref-gateway/{ref_id}/contact_sheet.png')
+        self.assertIsNotNone(al_out['saved_pack'])
+
+        # 2. workflow.py analyze-link --project <pid> --asset <aid> --no-save-pack
+        al_asset = self._run_cli(
+            'analyze-link',
+            '--project', self.p['id'],
+            '--asset', self.aid2,
+            '--no-asr', '--no-ocr', '--no-save-pack',
+        )
+        self.assertTrue(al_asset['ok'])
+        self.assertIsNone(al_asset['saved_pack'])
+
+        # 3. workflow.py apply-reference --project <pid> --ref <ref_id> --asset <aid1> --asset <aid2> ...
+        ar_out = self._run_cli(
+            'apply-reference',
+            '--project', self.p['id'],
+            '--ref', ref_id,
+            '--asset', self.aid1,
+            '--asset', self.aid2,
+            '--headline', 'عنوان من الطرفية',
+            '--kicker', 'اختبار سريع',
+            '--aspect', '9:16',
+        )
+        self.assertTrue(ar_out['ok'])
+        self.assertEqual(ar_out['edit_fingerprint'], ar_out['base_fingerprint'])
+        self.assertEqual(ar_out['review_url'], f'/review/{self.p["id"]}/{ar_out["work_id"]}')
+        self.assertTrue(ar_out['work']['timeline'])
+
+        # 4. workflow.py apply-reference with --render --wait exports real hybrid MP4
+        ar_render = self._run_cli(
+            'apply-reference',
+            '--project', self.p['id'],
+            '--ref', ref_id,
+            '--asset', self.aid1,
+            '--aspect', '9:16',
+            '--render', '--wait',
+            '--poll-interval', '0.1',
+        )
+        self.assertTrue(ar_render['waited'])
+        self.assertTrue(ar_render['applied']['ok'])
+        self.assertEqual(ar_render['latest_export']['engine'], 'hybrid')
+        self.assertTrue(Path(ar_render['latest_export']['path']).is_file())
 
 
 if __name__ == '__main__':

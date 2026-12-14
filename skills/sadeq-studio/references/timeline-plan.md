@@ -67,7 +67,7 @@ Instead of hand-authoring hundreds of raw keyframes and caption boxes, author a 
 | `music` | `audio_tracks.music` (ducked bed) | `asset` or `path`, `volume_db`, `duck_db`, `fade_in`, `fade_out`, `start_offset` |
 | `voiceover` | `audio_tracks.voiceover` | `asset` or `path`, `gain`, `volume_db`, `trim_start`, `trim_end`, `offset` |
 
-Top-level optional `style_pack` accepts any of the 9 built-in packs (`studio-wall-depth`, `editorial-spotlight`, `podcast-rhythm`, `glass-clarity`, `lounge-prestige`, `tactile-story`, `hairline-editorial`, `documentary-depth`, `device-showcase`) or a saved custom extracted pack (`custom-<slug>` in `<SADEQ_DATA_DIR>/style-packs/`). Optional `auto_velocity_sfx` (`autoVelocitySfx`) enables velocity-driven subtle UI/whoosh SFX (`-24..-17 dBFS`, `±4%` pitch variance, default enabled on `device-showcase`).
+Top-level optional `style_pack` accepts any of the 12 built-in packs (`studio-wall-depth`, `editorial-spotlight`, `podcast-rhythm`, `glass-clarity`, `lounge-prestige`, `tactile-story`, `hairline-editorial`, `documentary-depth`, `device-showcase`, `realestate-speedramp`, `walktalk-gold-depth`, `luxury-serif-authority`) or a saved custom pack (`custom-<slug>` in `<SADEQ_DATA_DIR>/style-packs/`). Optional `auto_velocity_sfx` (`autoVelocitySfx`) enables velocity-driven subtle UI/whoosh SFX (`-24..-17 dBFS`, `±4%` pitch variance, default enabled on `device-showcase`, `realestate-speedramp`, and `walktalk-gold-depth`). See [craft-playbook.md](craft-playbook.md) for universal pacing, 70/20/10 transitions, Z-depth headroom, and BiDi guardrails.
 
 ### Compiler guarantees & guardrails
 

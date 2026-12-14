@@ -24,12 +24,13 @@ export-frame.jpg
 *.zip
 *.bundle
 
-# Downloaded local segmentation models and render caches
+# Downloaded local segmentation models, compiled native helpers, and render caches
 models/
 *.tflite
 .cache-cutout/
 .render-cache/
-vision_cutout
+/vision_cutout
+/vision_ocr
 *.dSYM/
 
 # Local build, verification, QA, and review artifacts
@@ -40,3 +41,9 @@ review_notes.json
 
 # Licensed catalog demonstration assets (never user footage)
 !motion-bank/previews/*.mp4
+# Local secrets written by `elevenlabs onboard`
+/.env
+
+# Local graphify knowledge-graph build caches
+graphify-out/
+.graphify_build.json

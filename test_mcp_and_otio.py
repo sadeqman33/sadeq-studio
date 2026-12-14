@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlparse
 import export_qa
 import mcp_server
 import otio_export
+import reference_gateway
 import review_notes
 import style_compiler
 import sync_local_skills
@@ -68,7 +69,17 @@ class _MockStudioState:
             'export_settings': {'resolution': '1080', 'fps': 30},
             'typography': {'font': 'Alexandria', 'style': 'classic'},
             'profile': {'colors': ['#121820', '#E8A838']},
-            'project_memory': {'revision': self.memory_revision},
+            'project_memory': {
+                'version': 1,
+                'revision': self.memory_revision,
+                'learned': {
+                    'about': 'علامة تجريبية في بغداد',
+                    'style': 'واضح وحديث',
+                    'evidence': [],
+                    'uncertainties': [],
+                },
+                'overrides': {},
+            },
             'memory_view': {
                 'identity': {'about': 'علامة تجريبية في بغداد', 'style': 'واضح وحديث'},
                 'render_style': {'colors': ['#121820', '#E8A838']},
@@ -625,6 +636,178 @@ def _make_mock_handler(state: _MockStudioState):
                 audit_report = export_qa.audit_transcript_quality(state.transcript_a)
                 return self._send({'ok': True, 'audit': audit_report})
 
+            if path == '/api/reference-gateway/analyze':
+                ref_id = 'ref_mock_pin01'
+                ref_dir = state.data_dir / '.render-cache' / 'reference-gateway' / ref_id
+                ref_dir.mkdir(parents=True, exist_ok=True)
+                hook_png = ref_dir / 'hook_strip.png'
+                contact_png = ref_dir / 'contact_sheet.png'
+                hook_png.write_bytes(b'\x89PNG\r\n\x1a\nMOCK-HOOK-STRIP')
+                contact_png.write_bytes(b'\x89PNG\r\n\x1a\nMOCK-CONTACT-SHEET')
+                pack_slug = payload.get('pack_id') or 'custom-pin-walktalk'
+                if not str(pack_slug).startswith('custom-'):
+                    pack_slug = f'custom-{pack_slug}'
+                saved_pack_info = {
+                    'id': pack_slug,
+                    'origin': 'reference_gateway',
+                    'name_ar': payload.get('name') or 'مرجع مشي وحوار',
+                    'name_en': payload.get('name') or 'Walktalk Reference',
+                    'respect_brand_memory': bool(payload.get('respect_brand_memory', True)),
+                    'pack_path': str(state.data_dir / 'style-packs' / f'{pack_slug}.json'),
+                } if payload.get('save_style_pack', True) else None
+                report = {
+                    'schema_version': reference_gateway.SCHEMA_VERSION,
+                    'ref_id': ref_id,
+                    'name': payload.get('name') or 'مرجع مشي وحوار',
+                    'created_at': '2026-12-07T20:00:00Z',
+                    'elapsed_sec': 1.24,
+                    'source': {
+                        'kind': 'pinterest_oembed' if payload.get('url') else 'local_file',
+                        'platform': 'pinterest' if payload.get('url') else 'local',
+                        'original': payload.get('url') or payload.get('video_path') or payload.get('asset_id'),
+                        'downloaded': bool(payload.get('url')),
+                    },
+                    'video': {'duration': 18.4, 'width': 1080, 'height': 1920, 'fps': 30.0, 'aspect': '9:16'},
+                    'pacing': {
+                        'cuts_count': 6,
+                        'asl_sec': 2.6,
+                        'hook_asl_sec': 1.9,
+                        'climax_min_shot_sec': 0.85,
+                        'pacing_profile': 'editorial',
+                        'in_shot_motion_energy': 0.42,
+                    },
+                    'color': {
+                        'mood': 'warm_editorial',
+                        'p5_black_rgb': [18, 16, 14],
+                        'p95_white_rgb': [242, 236, 224],
+                        'accent_hex': '#F5E6B8',
+                        'headroom_calmness_score': 0.88,
+                        'depth_canvas_suitable': True,
+                    },
+                    'visuals': {
+                        'hook_strip_path': str(hook_png),
+                        'contact_sheet_path': str(contact_png),
+                        'hook_frame_count': 12,
+                        'contact_frame_count': 12,
+                    },
+                    'ocr': {
+                        'available': bool(payload.get('run_ocr', True)),
+                        'detected_texts': [{'text': 'REFERENCE ONLY TITLE', 'zone': 'upper_depth'}],
+                        'primary_script': 'latin',
+                        'dominant_caption_zone': 'upper_depth',
+                        'has_hero_scale_contrast': True,
+                        'text_density_ratio': 0.75,
+                    },
+                    'audio': {
+                        'available': bool(payload.get('run_audio_dsp', True)),
+                        'integrated_lufs': -14.2,
+                        'bpm': 118.0,
+                        'beat_sync_ratio': 0.62,
+                        'cut_sync_mode': 'beat_synced',
+                        'has_music_bed': True,
+                        'music_energy_profile': 'speech_dominant_ducked',
+                        'sfx_events': [{'t': 1.9, 'cue': 'whoosh_soft'}],
+                    },
+                    'speech': {
+                        'available': bool(payload.get('run_asr', True)),
+                        'language': 'en',
+                        'hook_line': 'REFERENCE ONLY SPEECH NEVER COPIED',
+                        'speaking_rate_wps': 2.6,
+                    },
+                    'archetype': {
+                        'archetype': 'walktalk-gold-depth',
+                        'confidence': 0.89,
+                        'label_ar': 'مشي وحوار عمق ذهبي (عنوان خلف المتحدث)',
+                    },
+                    'saved_pack': saved_pack_info,
+                    'clone_blueprint': {
+                        'archetype': 'walktalk-gold-depth',
+                        'style_pack': 'walktalk-gold-depth',
+                        'fallback_builtin_pack': 'walktalk-gold-depth',
+                        'caption_theme': 'chest_whisper',
+                        'caption_safe_y_pct': 63.0,
+                        'camera_mode': 'pullOut',
+                        'camera_scale': 1.05,
+                        'transition_mix': {'primary': 'lightLeak', 'secondary': 'whipLeft'},
+                        'target_asl_sec': 2.6,
+                        'j_cut_ms': 200.0,
+                        'pacing_profile': 'editorial',
+                        'auto_velocity_sfx': True,
+                        'depth_hook_enabled': True,
+                        'head_gap_kashida': True,
+                        'sfx_presets': ['whoosh_soft', 'tick_muted'],
+                        'film_finish': {'grainOpacity': 0.12, 'halationOpacity': 0.18, 'vignetteStrength': 0.18},
+                    },
+                    'summary_ar': 'فيديو مرجعي بإيقاع مشي وحوار متزن (2.6 ثانية/لقطة) مع عنوان خلف المتحدث.',
+                    'analysis_path': str(ref_dir / 'analysis.json'),
+                    'cuts_count': 6,
+                    'asl_sec': 2.6,
+                    'hook_strip_path': str(hook_png),
+                    'contact_sheet_path': str(contact_png),
+                    'hook_strip_url': f'/ref-gateway/{ref_id}/hook_strip.png',
+                    'contact_sheet_url': f'/ref-gateway/{ref_id}/contact_sheet.png',
+                    'style_pack_id': pack_slug if saved_pack_info else 'walktalk-gold-depth',
+                }
+                (ref_dir / 'analysis.json').write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+                return self._send({'ok': True, **report})
+
+            if path == '/api/reference-gateway/apply':
+                # Strictly enforce all 4 conflict tokens matching live server.py
+                if payload.get('work_id') is not None and payload.get('work_id') != state.wid:
+                    return self._send({'error': 'work_id mismatch'}, 409)
+                if payload.get('memory_revision') != state.memory_revision:
+                    return self._send({'error': 'stale memory_revision'}, 409)
+                if payload.get('base_fingerprint') != state.base_fp:
+                    return self._send({'error': 'stale base_fingerprint'}, 409)
+                asset_fps = payload.get('asset_fingerprints')
+                expected_fps = {'asset_a': 'src_fp_a', 'asset_b': 'src_fp_b'}
+                asset_ids = payload.get('asset_ids') or []
+                if not isinstance(asset_fps, dict):
+                    return self._send({'error': 'missing asset_fingerprints'}, 400)
+                for aid in asset_ids:
+                    if asset_fps.get(aid) != expected_fps.get(aid):
+                        return self._send({'error': f'stale asset_fingerprint for {aid}'}, 409)
+
+                # Hydrate user project transcripts & compile via real reference_gateway.apply_reference_to_project
+                proj_with_tr = dict(state.project)
+                proj_with_tr['video_analyses'] = {'asset_a': {'transcript': state.transcript_a}}
+                ref_id = payload.get('ref_id')
+                if ref_id:
+                    applied = reference_gateway.apply_reference_to_project(
+                        ref_id,
+                        proj_with_tr,
+                        asset_ids,
+                        data_dir=state.data_dir,
+                        aspect=payload.get('aspect', '9:16'),
+                        existing_work=state.project if payload.get('work_id') else None,
+                        custom_headline=payload.get('custom_headline'),
+                        custom_kicker=payload.get('custom_kicker'),
+                    )
+                else:
+                    return self._send({'error': 'ref_id required in mock'}, 400)
+
+                state.base_fp = 'fp_after_ref_apply_0004'
+                work_out = applied['work']
+                work_out['work_id'] = payload.get('work_id') or state.wid
+                state.project['timeline'] = work_out['timeline']
+                state.project['layers'] = work_out['layers']
+                state.project['caption_track'] = work_out['caption_track']
+                state.project['audio_tracks'] = work_out['audio_tracks']
+                state.project['style_pack'] = work_out['style_pack']
+                return self._send({
+                    'ok': True,
+                    'ref_id': applied['ref_id'],
+                    'work_id': work_out['work_id'],
+                    'style_pack': applied['style_pack'],
+                    'work': work_out,
+                    'warnings': applied.get('warnings', []),
+                    'compiled_ms': applied.get('compile_ms', 1.5),
+                    'edit_fingerprint': state.base_fp,
+                    'base_fingerprint': state.base_fp,
+                    'grounding': applied['grounding'],
+                    'review_url': f'/review/{state.pid}/{work_out["work_id"]}',
+                })
+
             return self._send({'error': 'unknown endpoint'}, 404)
 
     return Handler
@@ -764,7 +947,7 @@ class MCPStdioRoundTripTests(unittest.TestCase):
         self.assertEqual(by_id[1]['result']['serverInfo']['name'], 'sadeq-studio')
         self.assertEqual(by_id[2]['result'], {})
 
-        # tools/list exposes all 17 typed tools & requires all 4 conflict tokens on patch_beat
+        # tools/list exposes all 24 typed tools & requires conflict tokens on patch_beat and apply_reference_style
         tools_by_name = {t['name']: t for t in by_id[3]['result']['tools']}
         tool_names = [t['name'] for t in by_id[3]['result']['tools']]
         expected_tools = [
@@ -773,14 +956,25 @@ class MCPStdioRoundTripTests(unittest.TestCase):
             'render_preflight_sheet', 'generate_vision_matte', 'export_work', 'export_otio',
             'get_review_notes', 'resolve_review_notes', 'extract_style_pack',
             'qa_check_export', 'audit_transcript',
+            'elevenlabs_status', 'elevenlabs_list_voices',
+            'elevenlabs_generate_voiceover', 'elevenlabs_generate_sfx',
+            'analyze_reference_link', 'apply_reference_style',
+            'verify_reference_parity',
         ]
         self.assertEqual(tool_names, expected_tools)
-        self.assertEqual(len(tool_names), 17)
+        self.assertEqual(len(tool_names), 24)
         self.assertTrue(
             {'work_id', 'memory_revision', 'base_fingerprint', 'asset_fingerprints'}.issubset(
                 set(tools_by_name['patch_beat']['inputSchema']['required'])
             )
         )
+        self.assertTrue(
+            {'project_id', 'asset_ids', 'memory_revision', 'base_fingerprint', 'asset_fingerprints'}.issubset(
+                set(tools_by_name['apply_reference_style']['inputSchema']['required'])
+            )
+        )
+        self.assertIn('12 built-in', tools_by_name['list_style_packs']['description'])
+        self.assertIn('realestate-speedramp', tools_by_name['list_style_packs']['description'])
 
         # list_projects & search_media
         lp = self._parse_tool_result(by_id[4])
@@ -798,11 +992,14 @@ class MCPStdioRoundTripTests(unittest.TestCase):
         self.assertIn('**80%**', ctx['assets_evidence'][0]['prosody_transcript'])
         self.assertEqual(ctx['assets_evidence'][0]['face_safe_zones']['chest_caption_safe_zone']['y_min_pct'], 56.0)
 
-        # list_style_packs (all 9 built-in packs tailored to project brand color #E8A838)
+        # list_style_packs (all 12 built-in packs tailored to project brand color #E8A838)
         packs = self._parse_tool_result(by_id[7])
-        self.assertEqual(len(packs['style_packs']), 9)
+        self.assertEqual(len(packs['style_packs']), 12)
         pack_ids = {p['id'] for p in packs['style_packs']}
-        self.assertTrue({'hairline-editorial', 'documentary-depth', 'device-showcase'}.issubset(pack_ids))
+        self.assertTrue({
+            'hairline-editorial', 'documentary-depth', 'device-showcase',
+            'realestate-speedramp', 'walktalk-gold-depth', 'luxury-serif-authority',
+        }.issubset(pack_ids))
         self.assertEqual(packs['style_packs'][0]['palette']['primary_accent'], '#E8A838')
 
         # list_fonts (arabic_only filter)
@@ -1063,6 +1260,186 @@ class MCPStdioRoundTripTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(self.state.src_a.read_bytes()).hexdigest(), self.state.src_a_sha)
         self.assertEqual(hashlib.sha256(self.state.src_b.read_bytes()).hexdigest(), self.state.src_b_sha)
         self.assertEqual(sorted(p.name for p in self.state.source_dir.iterdir()), ['product_broll.mp4', 'speaker_take.mp4'])
+
+    def test_reference_gateway_mcp_tools_round_trip_and_conflict_enforcement(self) -> None:
+        # 1. analyze_reference_link -> returns all 7 layers + local hook_strip_path & contact_sheet_path
+        batch_analyze = [
+            {
+                'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                'params': {
+                    'name': 'analyze_reference_link',
+                    'arguments': {
+                        'url': 'https://www.pinterest.com/pin/1234567890/',
+                        'name': 'ستايل مشي وحوار مرجعي',
+                        'pack_id': 'pin-walktalk',
+                        'run_ocr': True,
+                        'run_audio_dsp': True,
+                        'run_asr': False,
+                        'save_style_pack': True,
+                        'respect_brand_memory': True,
+                    },
+                },
+            },
+            # Validation errors on analyze_reference_link
+            {
+                'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call',
+                'params': {'name': 'analyze_reference_link', 'arguments': {'name': 'no source'}},
+            },
+            {
+                'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call',
+                'params': {'name': 'analyze_reference_link', 'arguments': {'asset_id': 'asset_a'}},
+            },
+        ]
+        resps_a = {r['id']: r for r in self._run_stdio_session(batch_analyze)}
+        self.assertFalse(resps_a[1]['result']['isError'], msg=resps_a[1])
+        analyzed = self._parse_tool_result(resps_a[1])
+        self.assertTrue(analyzed['ok'])
+        self.assertEqual(analyzed['ref_id'], 'ref_mock_pin01')
+        self.assertTrue(Path(analyzed['hook_strip_path']).is_file())
+        self.assertTrue(Path(analyzed['contact_sheet_path']).is_file())
+        self.assertEqual(analyzed['hook_strip_full_url'], f'{self.base_url}/ref-gateway/ref_mock_pin01/hook_strip.png')
+        self.assertEqual(analyzed['contact_sheet_full_url'], f'{self.base_url}/ref-gateway/ref_mock_pin01/contact_sheet.png')
+        for layer_key in ('video', 'pacing', 'color', 'visuals', 'ocr', 'audio', 'speech', 'archetype', 'saved_pack', 'clone_blueprint', 'summary_ar'):
+            self.assertIn(layer_key, analyzed)
+        self.assertEqual(analyzed['pack_id'], 'custom-pin-walktalk')
+        self.assertEqual(analyzed['style_pack_id'], 'custom-pin-walktalk')
+
+        for bad_id in (2, 3):
+            self.assertTrue(resps_a[bad_id]['result']['isError'])
+            self.assertFalse(self._parse_tool_result(resps_a[bad_id])['ok'])
+
+        # 2. apply_reference_style -> enforces all 4 conflict tokens, preserves locked layers & brand palette,
+        #    mirrors base_fingerprint <-> edit_fingerprint, and NEVER copies reference speech/text!
+        batch_apply = [
+            # 2a. Stale base_fingerprint -> 409 error
+            {
+                'jsonrpc': '2.0', 'id': 10, 'method': 'tools/call',
+                'params': {
+                    'name': 'apply_reference_style',
+                    'arguments': {
+                        'project_id': self.state.pid,
+                        'ref_id': 'ref_mock_pin01',
+                        'asset_ids': ['asset_a'],
+                        'work_id': self.state.wid,
+                        'memory_revision': self.state.memory_revision,
+                        'base_fingerprint': 'fp_stale_9999',
+                        'asset_fingerprints': {'asset_a': 'src_fp_a'},
+                    },
+                },
+            },
+            # 2b. Stale memory_revision -> 409 error
+            {
+                'jsonrpc': '2.0', 'id': 11, 'method': 'tools/call',
+                'params': {
+                    'name': 'apply_reference_style',
+                    'arguments': {
+                        'project_id': self.state.pid,
+                        'ref_id': 'ref_mock_pin01',
+                        'asset_ids': ['asset_a'],
+                        'work_id': self.state.wid,
+                        'memory_revision': 999,
+                        'base_fingerprint': self.state.base_fp,
+                        'asset_fingerprints': {'asset_a': 'src_fp_a'},
+                    },
+                },
+            },
+            # 2c. Mismatched work_id -> 409 error
+            {
+                'jsonrpc': '2.0', 'id': 12, 'method': 'tools/call',
+                'params': {
+                    'name': 'apply_reference_style',
+                    'arguments': {
+                        'project_id': self.state.pid,
+                        'ref_id': 'ref_mock_pin01',
+                        'asset_ids': ['asset_a'],
+                        'work_id': 'wrong_work_id',
+                        'memory_revision': self.state.memory_revision,
+                        'base_fingerprint': self.state.base_fp,
+                        'asset_fingerprints': {'asset_a': 'src_fp_a'},
+                    },
+                },
+            },
+            # 2d. Stale asset_fingerprints -> 409 error
+            {
+                'jsonrpc': '2.0', 'id': 13, 'method': 'tools/call',
+                'params': {
+                    'name': 'apply_reference_style',
+                    'arguments': {
+                        'project_id': self.state.pid,
+                        'ref_id': 'ref_mock_pin01',
+                        'asset_ids': ['asset_a'],
+                        'work_id': self.state.wid,
+                        'memory_revision': self.state.memory_revision,
+                        'base_fingerprint': self.state.base_fp,
+                        'asset_fingerprints': {'asset_a': 'wrong_src_fp'},
+                    },
+                },
+            },
+            # 2e. Client-side validation: missing ref_id & style_pack
+            {
+                'jsonrpc': '2.0', 'id': 14, 'method': 'tools/call',
+                'params': {
+                    'name': 'apply_reference_style',
+                    'arguments': {
+                        'project_id': self.state.pid,
+                        'asset_ids': ['asset_a'],
+                        'memory_revision': self.state.memory_revision,
+                        'base_fingerprint': self.state.base_fp,
+                        'asset_fingerprints': {'asset_a': 'src_fp_a'},
+                    },
+                },
+            },
+            # 2f. Valid apply_reference_style with all 4 fresh conflict tokens!
+            {
+                'jsonrpc': '2.0', 'id': 15, 'method': 'tools/call',
+                'params': {
+                    'name': 'apply_reference_style',
+                    'arguments': {
+                        'project_id': self.state.pid,
+                        'ref_id': 'ref_mock_pin01',
+                        'asset_ids': ['asset_a'],
+                        'work_id': self.state.wid,
+                        'memory_revision': self.state.memory_revision,
+                        'base_fingerprint': self.state.base_fp,
+                        'asset_fingerprints': {'asset_a': 'src_fp_a'},
+                        'aspect': '9:16',
+                        'custom_headline': 'فرق حقيقي بالمونتاج',
+                        'custom_kicker': 'بغداد',
+                    },
+                },
+            },
+        ]
+        resps_apply = {r['id']: r for r in self._run_stdio_session(batch_apply)}
+
+        for conflict_id in (10, 11, 12, 13):
+            self.assertTrue(resps_apply[conflict_id]['result']['isError'], msg=f'id={conflict_id} should reject conflict')
+            err_body = self._parse_tool_result(resps_apply[conflict_id])
+            self.assertFalse(err_body['ok'])
+            self.assertEqual(err_body['status'], 409)
+
+        self.assertTrue(resps_apply[14]['result']['isError'])
+        self.assertFalse(self._parse_tool_result(resps_apply[14])['ok'])
+
+        self.assertFalse(resps_apply[15]['result']['isError'], msg=resps_apply[15])
+        applied = self._parse_tool_result(resps_apply[15])
+        self.assertTrue(applied['ok'])
+        self.assertEqual(applied['ref_id'], 'ref_mock_pin01')
+        self.assertEqual(applied['style_pack'], 'walktalk-gold-depth')
+        # Mirrors base_fingerprint <-> edit_fingerprint
+        self.assertEqual(applied['base_fingerprint'], 'fp_after_ref_apply_0004')
+        self.assertEqual(applied['edit_fingerprint'], 'fp_after_ref_apply_0004')
+        self.assertEqual(applied['editor_url'], f'{self.base_url}/?project={self.state.pid}&work={self.state.wid}')
+        self.assertEqual(applied['review_url'], f'{self.base_url}/review/{self.state.pid}/{self.state.wid}')
+        # Preserves manual locked: true layer
+        layer_ids = {layer['id'] for layer in applied['work']['layers']}
+        self.assertIn('locked01', layer_ids)
+        # Strict grounding & brand memory precedence (zero reference speech/text leaked!)
+        self.assertFalse(applied['grounding']['reference_speech_copied'])
+        self.assertFalse(applied['grounding']['reference_footage_copied'])
+        self.assertEqual(applied['grounding']['brand_palette_source'], 'project_memory')
+        serialized_work = json.dumps(applied['work'], ensure_ascii=False)
+        self.assertNotIn('REFERENCE ONLY', serialized_work)
+        self.assertIn('فرق حقيقي بالمونتاج', serialized_work)
 
     def test_mcp_data_dir_resolution_precedence(self) -> None:
         with tempfile.TemporaryDirectory() as td:

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Local multi-project studio. Originals are read-only; all writes stay in data/."""
-import argparse, copy, hashlib, json, math, mimetypes, os, re, shutil, subprocess, threading, time, unicodedata, uuid, zipfile
+import argparse, base64, copy, hashlib, json, math, mimetypes, os, re, shutil, subprocess, threading, time, unicodedata, uuid, zipfile
+import env_loader
+env_loader.load_dotenv()
 import iraqi_review as iq
 import video_library as vl
 import project_memory as pm
@@ -11,6 +13,7 @@ import speech_edit as se
 import cutout as co
 import voiceover as vo
 import voicestudio_bridge as vs
+import elevenlabs_bridge as el
 import typography as typo
 import layers as ly
 import motion_bank as mb
@@ -28,6 +31,9 @@ import style_compiler as sc
 import style_extractor as sx
 import review_notes as rn
 import export_qa as eqa
+import reference_gateway as rg
+import vision_ocr as vocr
+import motion_parity as mp_parity
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, unquote, parse_qs, quote
@@ -874,6 +880,207 @@ def generate_voiceover(pid,spec,j):
         p['voiceover']=vo.settings(p,v);save(p)
     j['completion_message']='التعليق جاهز من VoiceStudio؛ اسمعه وعدّل التوقيت قبل التصدير ✅'
 
+def _check_opt_num(val,lo,hi,label,default=None):
+    if val is None: return default
+    try: num=float(val)
+    except (TypeError,ValueError): raise ValueError(f'{label} غير صالح')
+    if not math.isfinite(num) or not lo<=num<=hi: raise ValueError(f'{label} خارج الحدود ({lo}..{hi})')
+    return num
+
+def elevenlabs_generate_voiceover_request(d):
+    pid=str(d.get('project_id') or d.get('id') or '').strip()
+    if not pid: raise ValueError('حدد معرّف المشروع project_id')
+    req_work_id=d.get('work_id')
+    req_base_fp=d.get('base_fingerprint')
+    with LOCK:
+        p=project(pid)
+        if req_work_id is not None and str(req_work_id)!=str(p.get('active_work_id') or ''):
+            raise ApiError('الفيديو المفتوح تغيّر؛ أعد قراءة السياق قبل توليد الصوت',status=409)
+        if req_base_fp is not None and str(req_base_fp)!=edit_fingerprint(p):
+            raise ApiError('المسودة تغيّرت؛ أعد قراءة السياق قبل توليد الصوت',status=409)
+    text=str(d.get('text') or '').strip()
+    if not text or len(text)>el.MAX_TTS_CHARS: raise ValueError(f'نص التعليق لازم يكون من 1 إلى {el.MAX_TTS_CHARS} حرف')
+    voice_id=str(d.get('voice_id') or el.DEFAULT_VOICE_ID).strip()
+    model_id=str(d.get('model_id') or el.DEFAULT_TTS_MODEL).strip()
+    output_format=str(d.get('output_format') or el.DEFAULT_OUTPUT_FORMAT).strip().lower()
+    attach=bool(d.get('attach',True))
+    offset=_check_opt_num(d.get('offset'),0.0,vo.MAX_SECONDS,'offset',default=None)
+    gain=_check_opt_num(d.get('gain'),0.0,1.0,'gain',default=None)
+    orig_raw=d['originalGain'] if 'originalGain' in d else d.get('original_gain')
+    original_gain=_check_opt_num(orig_raw,0.0,1.0,'originalGain',default=None)
+    ext=el.extension_for_output_format(output_format)
+    display_name=str(d.get('name') or f'ElevenLabs{ext}').replace('\\','/').split('/')[-1][:160]
+    if Path(display_name).suffix.lower() not in {'.mp3','.wav','.m4a','.aac','.ogg','.flac'}:
+        display_name=f'ElevenLabs{ext}'
+    vo_root=(DATA/pid/'voiceovers').resolve()
+    staging_dir=vo_root/f'_el_tmp_{uuid.uuid4().hex[:12]}'
+    staged_file=staging_dir/f'generated{ext}'
+    try:
+        gen=el.generate_voiceover(
+            text=text,
+            voice_id=voice_id,
+            out_path=staged_file,
+            model_id=model_id,
+            language_code=d.get('language_code'),
+            stability=d.get('stability'),
+            similarity_boost=d.get('similarity_boost'),
+            style=d.get('style'),
+            speed=d.get('speed'),
+            use_speaker_boost=d.get('use_speaker_boost'),
+            output_format=output_format,
+            apply_text_normalization=d.get('apply_text_normalization'),
+            allowed_root=vo_root,
+        )
+        raw_bytes=staged_file.read_bytes()
+        asset=vo.import_audio(
+            {'name':display_name,'audio':base64.b64encode(raw_bytes).decode('ascii'),'kind':'voiceover'},
+            DATA/pid,FFPROBE,FFMPEG,command
+        )
+    finally:
+        if staging_dir.exists():
+            shutil.rmtree(staging_dir,ignore_errors=True)
+    provenance={
+        'provider':'ElevenLabs',
+        'voice_id':gen['voice_id'],
+        'model_id':gen['model_id'],
+        'output_format':gen['output_format'],
+        'language_code':gen.get('language_code'),
+        'text':text,
+    }
+    asset.update(source='elevenlabs_generation',provider_hint='elevenlabs',generation=provenance)
+    with LOCK:
+        p=project(pid)
+        if req_work_id is not None and str(req_work_id)!=str(p.get('active_work_id') or ''):
+            raise ApiError('الفيديو المفتوح تغيّر أثناء التوليد؛ الصوت محفوظ محلياً: '+asset['path'],status=409,payload={'ok':False,'error':'الفيديو المفتوح تغيّر أثناء التوليد','generated_path':asset['path'],'asset':asset})
+        if req_base_fp is not None and str(req_base_fp)!=edit_fingerprint(p):
+            raise ApiError('المسودة تغيّرت أثناء التوليد؛ الصوت محفوظ محلياً: '+asset['path'],status=409,payload={'ok':False,'error':'المسودة تغيّرت أثناء التوليد','generated_path':asset['path'],'asset':asset})
+        history(p)
+        p.setdefault('voiceover_assets',[]).append(asset)
+        v=vo.settings(p)
+        if attach:
+            v.update(asset=asset['id'],enabled=True,trimStart=0,trimEnd=asset['duration'],text=text)
+            if offset is not None: v['offset']=offset
+            if gain is not None: v['gain']=gain
+            if original_gain is not None: v['originalGain']=original_gain
+            p['voiceover']=vo.settings(p,v)
+            if isinstance(p.get('audio_tracks'),dict):
+                at=copy.deepcopy(p['audio_tracks'])
+                at['voiceover']={'enabled':True,'asset':asset['id'],'path':asset['path'],'offset':v['offset'],'gain':v['gain'],'trimStart':v['trimStart'],'trimEnd':v['trimEnd']}
+                p['audio_tracks']=at
+        p['updated']=time.time(); save(p)
+        return {
+            'ok':True,
+            'provider':'ElevenLabs',
+            'project_id':pid,
+            'work_id':p.get('active_work_id'),
+            'attached':attach,
+            'asset':asset,
+            'voiceover':p['voiceover'],
+            'edit_fingerprint':edit_fingerprint(p),
+            'audio_url':f'/voiceover/{pid}/{asset["id"]}',
+        }
+
+def elevenlabs_generate_sfx_request(d):
+    pid=str(d.get('project_id') or d.get('id') or '').strip()
+    if not pid: raise ValueError('حدد معرّف المشروع project_id')
+    req_work_id=d.get('work_id')
+    req_base_fp=d.get('base_fingerprint')
+    with LOCK:
+        p=project(pid)
+        if req_work_id is not None and str(req_work_id)!=str(p.get('active_work_id') or ''):
+            raise ApiError('الفيديو المفتوح تغيّر؛ أعد قراءة السياق قبل توليد المؤثر الصوتي',status=409)
+        if req_base_fp is not None and str(req_base_fp)!=edit_fingerprint(p):
+            raise ApiError('المسودة تغيّرت؛ أعد قراءة السياق قبل توليد المؤثر الصوتي',status=409)
+    prompt=str(d.get('prompt') or d.get('text') or '').strip()
+    if not prompt or len(prompt)>el.MAX_SFX_CHARS: raise ValueError(f'وصف المؤثر الصوتي لازم يكون من 1 إلى {el.MAX_SFX_CHARS} حرف')
+    model_id=str(d.get('model_id') or el.DEFAULT_SFX_MODEL).strip()
+    output_format=str(d.get('output_format') or el.DEFAULT_OUTPUT_FORMAT).strip().lower()
+    attach=bool(d.get('attach',True))
+    at_sec=_check_opt_num(d.get('at'),0.0,86400.0,'at',default=0.0)
+    vol_raw=d['volumeDb'] if 'volumeDb' in d else d.get('volume_db')
+    volume_db=_check_opt_num(vol_raw,-40.0,0.0,'volumeDb',default=-20.0)
+    jit_raw=d['pitchJitter'] if 'pitchJitter' in d else d.get('pitch_jitter')
+    pitch_jitter=_check_opt_num(jit_raw,0.0,0.15,'pitchJitter',default=0.0)
+    raw_sfx_id=str(d.get('sfx_id') or f'el_sfx_{uuid.uuid4().hex[:10]}').strip()
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',raw_sfx_id):
+        raise ValueError('معرّف المؤثر الصوتي sfx_id غير صالح')
+    ext=el.extension_for_output_format(output_format)
+    sfx_root=(DATA/pid/'sfx').resolve()
+    sfx_root.mkdir(parents=True,exist_ok=True)
+    out_path=(sfx_root/f'{raw_sfx_id}{ext}').resolve()
+    gen=el.generate_sfx(
+        prompt=prompt,
+        out_path=out_path,
+        duration_seconds=d.get('duration_seconds'),
+        prompt_influence=d.get('prompt_influence'),
+        loop=bool(d.get('loop',False)),
+        model_id=model_id,
+        output_format=output_format,
+        allowed_root=sfx_root,
+    )
+    duration=vo.audio_duration(out_path,FFPROBE)
+    sfx_asset={
+        'id':raw_sfx_id,
+        'name':out_path.name,
+        'path':str(out_path),
+        'duration':duration,
+        'bytes':gen['bytes'],
+        'sha256':hashlib.sha256(out_path.read_bytes()).hexdigest(),
+        'at':time.time(),
+        'source':'elevenlabs_generation',
+        'provider_hint':'elevenlabs',
+        'kind':'sfx',
+        'generation':{
+            'provider':'ElevenLabs',
+            'model_id':gen['model_id'],
+            'prompt':prompt,
+            'duration_seconds':gen.get('duration_seconds'),
+            'prompt_influence':gen.get('prompt_influence'),
+            'loop':bool(gen.get('loop',False)),
+            'output_format':gen['output_format'],
+        },
+    }
+    sfx_entry={
+        'id':raw_sfx_id,
+        'preset':None,
+        'path':str(out_path),
+        'at':round(float(at_sec),4),
+        'volumeDb':round(float(volume_db),2),
+        'pitchJitter':round(float(pitch_jitter),4),
+    }
+    with LOCK:
+        p=project(pid)
+        if req_work_id is not None and str(req_work_id)!=str(p.get('active_work_id') or ''):
+            raise ApiError('الفيديو المفتوح تغيّر أثناء التوليد؛ المؤثر الصوتي محفوظ محلياً: '+str(out_path),status=409,payload={'ok':False,'error':'الفيديو المفتوح تغيّر أثناء التوليد','generated_path':str(out_path),'asset':sfx_asset})
+        if req_base_fp is not None and str(req_base_fp)!=edit_fingerprint(p):
+            raise ApiError('المسودة تغيّرت أثناء التوليد؛ المؤثر الصوتي محفوظ محلياً: '+str(out_path),status=409,payload={'ok':False,'error':'المسودة تغيّرت أثناء التوليد','generated_path':str(out_path),'asset':sfx_asset})
+        history(p)
+        p.setdefault('sfx_assets',[]).append(sfx_asset)
+        if attach:
+            at_obj=copy.deepcopy(p.get('audio_tracks') or {'voiceover':None,'music':None,'sfx':[],'targetLufs':-14.0})
+            if not isinstance(at_obj,dict):
+                at_obj={'voiceover':None,'music':None,'sfx':[],'targetLufs':-14.0}
+            existing_sfx=[item for item in (at_obj.get('sfx') or []) if isinstance(item,dict) and item.get('id')!=raw_sfx_id]
+            if len(existing_sfx)>=tv2.MAX_SFX_ITEMS:
+                raise ValueError(f'عدد المؤثرات الصوتية تجاوز الحد الأقصى ({tv2.MAX_SFX_ITEMS})')
+            existing_sfx.append(sfx_entry)
+            at_obj['sfx']=existing_sfx
+            at_obj.setdefault('targetLufs',-14.0)
+            p['audio_tracks']=at_obj
+        p['updated']=time.time(); save(p)
+        return {
+            'ok':True,
+            'provider':'ElevenLabs',
+            'project_id':pid,
+            'work_id':p.get('active_work_id'),
+            'attached':attach,
+            'sfx':sfx_entry,
+            'asset':sfx_asset,
+            'audio_tracks':p.get('audio_tracks'),
+            'edit_fingerprint':edit_fingerprint(p),
+            'audio_url':f'/sfx/{pid}/{raw_sfx_id}',
+        }
+
 
 def prepare_cutout(p,d):
     if d.get('work_id')!=p.get('active_work_id') or d.get('base_fingerprint')!=edit_fingerprint(p):raise ValueError('المسودة تغيّرت؛ احفظها وافتح المقطع من جديد')
@@ -1210,26 +1417,32 @@ def _hydrated_media_for_assets(p,asset_ids):
         if ma: media_analysis[aid]=ma
     return transcripts,media_analysis
 
-def _verify_conflict_tokens(p,d,spec,referenced_ids,require_all=True,require_work_id=True):
+def _verify_conflict_tokens(p,d,spec,referenced_ids,require_all=True,require_work_id=True,conflict_status=400):
     known={a['id']:a for a in p.get('assets',[])}
+    has_mem_rev=('memory_revision' in d) or ('memory_revision' in spec)
     mem_rev=d['memory_revision'] if 'memory_revision' in d else spec.get('memory_revision')
+    has_base_fp=('base_fingerprint' in d) or ('base_fingerprint' in spec)
     base_fp=d['base_fingerprint'] if 'base_fingerprint' in d else spec.get('base_fingerprint')
     afp=d['asset_fingerprints'] if 'asset_fingerprints' in d else spec.get('asset_fingerprints')
     has_wid=('work_id' in d) or ('work_id' in spec)
     req_wid=d['work_id'] if 'work_id' in d else spec.get('work_id')
 
     if require_all or mem_rev is not None:
+        if not has_mem_rev or mem_rev is None:
+            raise ApiError('ذاكرة المشروع تغيّرت؛ اقرأ السياق الجديد قبل التعديل',400,{'ok':False,'error':'ذاكرة المشروع تغيّرت؛ اقرأ السياق الجديد قبل التعديل','errors':[{'field':'memory_revision','item_id':None,'message':'memory_revision required'}],'warnings':[]})
         if mem_rev!=pm.memory(p)['revision']:
-            raise ApiError('ذاكرة المشروع تغيّرت؛ اقرأ السياق الجديد قبل التعديل',400,{'ok':False,'error':'ذاكرة المشروع تغيّرت؛ اقرأ السياق الجديد قبل التعديل','errors':[{'field':'memory_revision','item_id':None,'message':'memory_revision mismatch'}],'warnings':[]})
+            raise ApiError('ذاكرة المشروع تغيّرت؛ اقرأ السياق الجديد قبل التعديل',conflict_status,{'ok':False,'error':'ذاكرة المشروع تغيّرت؛ اقرأ السياق الجديد قبل التعديل','errors':[{'field':'memory_revision','item_id':None,'message':'memory_revision mismatch'}],'warnings':[]})
     if require_all or base_fp is not None:
+        if not has_base_fp or base_fp is None:
+            raise ApiError('التعديلات الحالية تغيّرت؛ اقرأ السياق الجديد قبل التعديل',400,{'ok':False,'error':'التعديلات الحالية تغيّرت؛ اقرأ السياق الجديد قبل التعديل','errors':[{'field':'base_fingerprint','item_id':None,'message':'base_fingerprint required'}],'warnings':[]})
         if base_fp!=edit_fingerprint(p):
-            raise ApiError('التعديلات الحالية تغيّرت؛ اقرأ السياق الجديد قبل التعديل',400,{'ok':False,'error':'التعديلات الحالية تغيّرت؛ اقرأ السياق الجديد قبل التعديل','errors':[{'field':'base_fingerprint','item_id':None,'message':'base_fingerprint mismatch'}],'warnings':[]})
+            raise ApiError('التعديلات الحالية تغيّرت؛ اقرأ السياق الجديد قبل التعديل',conflict_status,{'ok':False,'error':'التعديلات الحالية تغيّرت؛ اقرأ السياق الجديد قبل التعديل','errors':[{'field':'base_fingerprint','item_id':None,'message':'base_fingerprint mismatch'}],'warnings':[]})
     if require_all and require_work_id:
         if p.get('active_work_id') is not None and not has_wid:
             raise ApiError('حدد work_id الحالي قبل التعديل',400,{'ok':False,'error':'حدد work_id الحالي قبل التعديل','errors':[{'field':'work_id','item_id':None,'message':'work_id required'}],'warnings':[]})
     if has_wid:
         if req_wid!=p.get('active_work_id'):
-            raise ApiError('الفيديو المفتوح تغيّر؛ اقرأ السياق الجديد قبل التعديل',400,{'ok':False,'error':'الفيديو المفتوح تغيّر؛ اقرأ السياق الجديد قبل التعديل','errors':[{'field':'work_id','item_id':req_wid,'message':'work_id mismatch'}],'warnings':[]})
+            raise ApiError('الفيديو المفتوح تغيّر؛ اقرأ السياق الجديد قبل التعديل',conflict_status,{'ok':False,'error':'الفيديو المفتوح تغيّر؛ اقرأ السياق الجديد قبل التعديل','errors':[{'field':'work_id','item_id':req_wid,'message':'work_id mismatch'}],'warnings':[]})
         if req_wid is not None:
             works.find(p,req_wid)
 
@@ -1241,7 +1454,7 @@ def _verify_conflict_tokens(p,d,spec,referenced_ids,require_all=True,require_wor
             raise ApiError('بصمة مقطع غير موجودة في asset_fingerprints',400,{'ok':False,'error':'بصمة مقطع غير موجودة في asset_fingerprints','errors':[{'field':'asset_fingerprints','item_id':missing[0],'message':f'Missing fingerprint for asset {missing[0]}'}],'warnings':[]})
         for aid,fp_val in afp.items():
             if aid not in known or fp_val!=vl.fingerprint(known[aid]):
-                raise ApiError('ملفات اللقطات تغيّرت؛ اقرأ سياقها الجديد',400,{'ok':False,'error':'ملفات اللقطات تغيّرت؛ اقرأ سياقها الجديد','errors':[{'field':'asset_fingerprints','item_id':aid,'message':f'Stale or unknown asset fingerprint for {aid}'}],'warnings':[]})
+                raise ApiError('ملفات اللقطات تغيّرت؛ اقرأ سياقها الجديد',conflict_status,{'ok':False,'error':'ملفات اللقطات تغيّرت؛ اقرأ سياقها الجديد','errors':[{'field':'asset_fingerprints','item_id':aid,'message':f'Stale or unknown asset fingerprint for {aid}'}],'warnings':[]})
 
 def compile_spec_request(d,host):
     if not isinstance(d,dict): raise ApiError('طلب التصريف غير صالح')
@@ -1778,6 +1991,418 @@ def audit_transcript_request(d):
     audit=eqa.audit_transcript_quality(transcript)
     return {'ok':True,'project_id':pid,'asset_id':aid,'audit':audit}
 
+_SAFE_REF_GATEWAY_ID_RE=re.compile(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,80}$')
+_REF_GATEWAY_ALLOWED_FILES={'hook_strip.png','contact_sheet.png','parity_diff_sheet.png'}
+
+def _attach_ref_gateway_urls(report):
+    out=copy.deepcopy(report) if isinstance(report,dict) else {}
+    rid=out.get('ref_id')
+    hook_url=None
+    cs_url=None
+    parity_url=None
+    if isinstance(rid,str) and _SAFE_REF_GATEWAY_ID_RE.fullmatch(rid):
+        base=rg.gateway_cache_dir(DATA)
+        if (base/rid/'hook_strip.png').is_file() or out.get('hook_strip_path'):
+            hook_url=f'/ref-gateway/{rid}/hook_strip.png'
+        if (base/rid/'contact_sheet.png').is_file() or out.get('contact_sheet_path'):
+            cs_url=f'/ref-gateway/{rid}/contact_sheet.png'
+        if (base/rid/'parity_diff_sheet.png').is_file():
+            parity_url=f'/ref-gateway/{rid}/parity_diff_sheet.png'
+    out['hook_strip_url']=hook_url
+    out['contact_sheet_url']=cs_url
+    if parity_url:
+        out['parity_diff_sheet_url']=parity_url
+    if isinstance(out.get('visuals'),dict):
+        out['visuals']['hook_strip_url']=hook_url
+        out['visuals']['contact_sheet_url']=cs_url
+    src=out.get('source') if isinstance(out.get('source'),dict) else {}
+    out.setdefault('title',out.get('name') or src.get('title') or rid or '')
+    out.setdefault('source_type',src.get('platform') or src.get('kind') or 'local')
+    if 'elapsed_ms' not in out and out.get('elapsed_sec') is not None:
+        try: out['elapsed_ms']=round(float(out['elapsed_sec'])*1000.0,1)
+        except (TypeError,ValueError): out['elapsed_ms']=0.0
+    return out
+
+def reference_gateway_analyze_request(d):
+    if not isinstance(d,dict): raise ApiError('طلب تحليل المرجع غير صالح')
+    source=None
+    pid=d.get('project_id') or d.get('id')
+    aid=d.get('asset_id') or d.get('asset')
+    if pid and aid:
+        p=project(str(pid))
+        asset=next((a for a in p.get('assets',[]) if a['id']==str(aid)),None)
+        if not asset: raise ApiError('المقطع مو مربوط بهالمشروع')
+        src_path=Path(asset['path']).expanduser().resolve()
+        if not src_path.is_file(): raise ApiError('ملف المقطع غير موجود على القرص',404)
+        source={'id':asset['id'],'path':str(src_path),'name':asset.get('name')}
+    elif d.get('video_path'):
+        src_path=Path(str(d['video_path'])).expanduser().resolve()
+        if not src_path.is_file(): raise ApiError('ملف الفيديو المرجعي غير موجود')
+        if src_path.suffix.lower() not in VIDEO: raise ApiError('الملف المحدد ليس فيديو مدعوم')
+        source=src_path
+    elif d.get('url'):
+        source=str(d['url']).strip()
+    elif isinstance(d.get('source'),str) and d['source'].strip():
+        raw_src=d['source'].strip()
+        if raw_src.lower().startswith(('http://','https://')) or ('://' in raw_src and not raw_src.startswith('/')):
+            source=raw_src
+        else:
+            src_path=Path(raw_src).expanduser().resolve()
+            if not src_path.is_file(): raise ApiError('ملف الفيديو المرجعي غير موجود')
+            if src_path.suffix.lower() not in VIDEO: raise ApiError('الملف المحدد ليس فيديو مدعوم')
+            source=src_path
+    else:
+        raise ApiError('حدد رابط عام url أو مسار video_path أو project_id مع asset_id')
+    name=str(d['name']).strip() if isinstance(d.get('name'),str) and d['name'].strip() else None
+    pack_id=str(d['pack_id']).strip() if isinstance(d.get('pack_id'),str) and d['pack_id'].strip() else None
+    try:
+        report=rg.analyze_reference(
+            source=source,
+            data_dir=DATA,
+            name=name,
+            pack_id=pack_id,
+            run_ocr=bool(d.get('run_ocr',True)),
+            run_audio_dsp=bool(d.get('run_audio_dsp',True)),
+            run_asr=bool(d.get('run_asr',True)),
+            save_style_pack=bool(d.get('save_style_pack',True)),
+            respect_brand_memory=bool(d.get('respect_brand_memory',True)),
+            keep_video=bool(d.get('keep_video',False)),
+        )
+    except rg.ReferenceSourceError as exc:
+        raise ApiError(str(exc),400,{'ok':False,'error':str(exc),'error_ar':exc.message_ar,'error_en':exc.message_en,'code':exc.code})
+    return {'ok':True,**_attach_ref_gateway_urls(report)}
+
+def reference_gateway_history_request():
+    base=rg.gateway_cache_dir(DATA)
+    items=[]
+    for row in rg.list_reference_analyses(DATA):
+        item=dict(row)
+        rid=item.get('ref_id')
+        if isinstance(rid,str) and _SAFE_REF_GATEWAY_ID_RE.fullmatch(rid):
+            item['hook_strip_url']=f'/ref-gateway/{rid}/hook_strip.png' if (base/rid/'hook_strip.png').is_file() else None
+            item['contact_sheet_url']=f'/ref-gateway/{rid}/contact_sheet.png' if (base/rid/'contact_sheet.png').is_file() else None
+        else:
+            item['hook_strip_url']=None
+            item['contact_sheet_url']=None
+        item.setdefault('title',item.get('name') or rid or '')
+        items.append(item)
+    return {'ok':True,'items':items,'analyses':items,'count':len(items)}
+
+def reference_gateway_detail_request(ref_id):
+    if not isinstance(ref_id,str) or not _SAFE_REF_GATEWAY_ID_RE.fullmatch(ref_id.strip()):
+        raise ApiError('معرّف المرجع غير صالح',400)
+    try:
+        report=rg.load_reference_analysis(DATA,ref_id.strip())
+    except FileNotFoundError:
+        raise ApiError('تحليل المرجع غير موجود',404)
+    return {'ok':True,**_attach_ref_gateway_urls(report)}
+
+def _resolve_gateway_apply_source(ref_id,style_pack_id,proj_mem):
+    if ref_id:
+        try:
+            analysis=rg.load_reference_analysis(DATA,ref_id)
+        except FileNotFoundError:
+            raise ApiError(f'تحليل المرجع غير موجود: {ref_id}',404)
+        except ValueError as ve:
+            raise ApiError(str(ve),400)
+        if style_pack_id:
+            if not sp.has_style_pack(style_pack_id,data_dir=DATA):
+                raise ApiError(f'حزمة الستايل غير معروفة: {style_pack_id}',400)
+            analysis=copy.deepcopy(analysis)
+            analysis['saved_pack']={'id':style_pack_id}
+            if isinstance(analysis.get('clone_blueprint'),dict):
+                analysis['clone_blueprint']['style_pack']=style_pack_id
+        return analysis
+    if not style_pack_id:
+        raise ApiError('حدد ref_id أو style_pack للتطبيق',400)
+    if not sp.has_style_pack(style_pack_id,data_dir=DATA):
+        raise ApiError(f'حزمة الستايل غير معروفة: {style_pack_id}',400)
+    pack=sp.get_style_pack(style_pack_id,project_memory=proj_mem,data_dir=DATA)
+    linked_ref=(pack.get('source_info') or {}).get('ref_id') or (pack.get('extracted_metrics') or {}).get('ref_id')
+    if isinstance(linked_ref,str) and _SAFE_REF_GATEWAY_ID_RE.fullmatch(linked_ref):
+        try:
+            analysis=rg.load_reference_analysis(DATA,linked_ref)
+            analysis=copy.deepcopy(analysis)
+            analysis['saved_pack']={'id':pack['id']}
+            if isinstance(analysis.get('clone_blueprint'),dict):
+                analysis['clone_blueprint']['style_pack']=pack['id']
+            return analysis
+        except (FileNotFoundError,ValueError):
+            pass
+    metrics=pack.get('extracted_metrics') if isinstance(pack.get('extracted_metrics'),dict) else {}
+    motion=pack.get('motion') if isinstance(pack.get('motion'),dict) else {}
+    cam=motion.get('default_camera') if isinstance(motion.get('default_camera'),dict) else {}
+    tr=motion.get('default_transition') if isinstance(motion.get('default_transition'),dict) else {}
+    guard=pack.get('pacing_guardrails') if isinstance(pack.get('pacing_guardrails'),dict) else {}
+    surface=pack.get('surface') if isinstance(pack.get('surface'),dict) else {}
+    captions=pack.get('captions') if isinstance(pack.get('captions'),dict) else {}
+    audio_mix=pack.get('audio_mix') if isinstance(pack.get('audio_mix'),dict) else {}
+    return {
+        'ref_id':pack['id'],
+        'saved_pack':{'id':pack['id']},
+        'clone_blueprint':{
+            'archetype':str(metrics.get('archetype') or pack['id']),
+            'style_pack':pack['id'],
+            'fallback_builtin_pack':pack['id'],
+            'target_asl_sec':float(metrics.get('asl_sec') or 2.4),
+            'j_cut_ms':float(guard.get('default_jcut_ms',200)),
+            'camera_mode':str(cam.get('mode') or 'pushIn'),
+            'camera_scale':float(cam.get('scale',1.05)),
+            'transition_mix':{'primary':str(tr.get('type') or 'cut'),'secondary':'cut'},
+            'depth_hook_enabled':bool(surface.get('depth_behind_subject',False)),
+            'head_gap_kashida':bool(surface.get('head_gap_kashida',False)),
+            'sfx_presets':['whoosh_soft','tick_muted'],
+            'preferred_macros':list(pack.get('signature_macros') or []),
+            'pacing_profile':str(metrics.get('pacing_profile') or 'editorial'),
+            'caption_theme':str(captions.get('theme') or 'one_loud_word'),
+            'caption_safe_y_pct':float(captions.get('safe_y_pct',63.0)),
+            'auto_velocity_sfx':bool(audio_mix.get('velocity_sfx',False)),
+            'film_finish':copy.deepcopy(pack.get('film_finish') or {}),
+        },
+    }
+
+def reference_gateway_apply_request(d,host):
+    if not isinstance(d,dict): raise ApiError('طلب تطبيق المرجع غير صالح')
+    pid=d.get('project_id') or d.get('id')
+    if not pid: raise ApiError('حدد project_id')
+    ref_id=str(d['ref_id']).strip() if isinstance(d.get('ref_id'),str) and d['ref_id'].strip() else None
+    style_pack_id=str(d['style_pack']).strip() if isinstance(d.get('style_pack'),str) and d['style_pack'].strip() else None
+    if not ref_id and not style_pack_id:
+        raise ApiError('حدد ref_id أو style_pack للتطبيق',400)
+    raw_assets=d.get('asset_ids') if 'asset_ids' in d else (d.get('selected_assets') if 'selected_assets' in d else d.get('assets'))
+    if not isinstance(raw_assets,list) or not raw_assets:
+        raise ApiError('حدد asset_ids (مقطع واحد على الأقل من المشروع)',400)
+    asset_ids=[]
+    for item in raw_assets:
+        if not isinstance(item,str) or not item.strip():
+            raise ApiError('قائمة asset_ids تحتوي معرّف غير صالح',400)
+        clean_aid=item.strip()
+        if clean_aid not in asset_ids:
+            asset_ids.append(clean_aid)
+    if len(asset_ids)>12:
+        raise ApiError('اختار لحد 12 مقطع بكل تطبيق مرجعي',400)
+    dry_run=bool(d.get('dry_run',False))
+    new_work_flag=bool(d.get('new_work',False))
+    custom_headline=str(d['custom_headline']).strip() if isinstance(d.get('custom_headline'),str) and d['custom_headline'].strip() else None
+    custom_kicker=str(d['custom_kicker']).strip() if isinstance(d.get('custom_kicker'),str) and d['custom_kicker'].strip() else None
+    t0=time.perf_counter()
+    with LOCK:
+        p=project(str(pid))
+        if not dry_run:
+            if JOBS.get(p['id'],{}).get('running'): raise ApiError('انتظر العملية الحالية قبل تطبيق الستايل المرجعي')
+            if p.get('memory_document_warnings'): raise ApiError('صلّح ملفات الذاكرة قبل التطبيق')
+        aspect=str(d.get('aspect') or d.get('ratio') or p.get('ratio','9:16')).strip()
+        if aspect not in ('9:16','16:9'):
+            raise ApiError('نسبة الفيديو غير صالحة؛ المدعوم 9:16 أو 16:9',400)
+        known={a['id']:a for a in p.get('assets',[])}
+        for aid in asset_ids:
+            if aid not in known:
+                raise ApiError(f'المقطع {aid} مو مربوط بهالمشروع',400)
+        has_wid=('work_id' in d)
+        if not dry_run:
+            _verify_conflict_tokens(p,d,{},asset_ids,require_all=True,require_work_id=False,conflict_status=409)
+        else:
+            if any(k in d for k in tv2.CONFLICT_TOKEN_KEYS):
+                _verify_conflict_tokens(p,d,{},asset_ids,require_all=False,require_work_id=False,conflict_status=409)
+        analysis_src=_resolve_gateway_apply_source(ref_id,style_pack_id,_style_memory(p))
+        hydrated_p=copy.deepcopy(p)
+        hydrated_p.setdefault('video_analyses',{})
+        hyd_assets={a['id']:a for a in hydrated_p.get('assets',[])}
+        for aid in asset_ids:
+            asset_obj=hyd_assets[aid]
+            if not asset_obj.get('duration') and asset_obj.get('path'):
+                asset_obj.update(probe(Path(asset_obj['path'])))
+            rec=current_video_record(p,known[aid]) or load_video_record(p,aid)
+            if isinstance(rec,dict):
+                hydrated_p['video_analyses'][aid]=copy.deepcopy(rec)
+        new_work=new_work_flag or (not has_wid and bool(p.get('active_work_id')))
+        existing_work=None if (new_work or not p.get('active_work_id')) else p
+        try:
+            applied=rg.apply_reference_to_project(
+                analysis_src,
+                hydrated_p,
+                asset_ids,
+                data_dir=DATA,
+                aspect=aspect,
+                existing_work=existing_work,
+                custom_headline=custom_headline,
+                custom_kicker=custom_kicker,
+            )
+        except tv2.ValidationError as ve:
+            raise ApiError(ve.message,400,{'ok':False,'error':ve.message,'errors':ve.errors,'warnings':[]})
+        compiled=applied['work']
+        compiled_ms=round(float(applied.get('compile_ms') or round((time.perf_counter()-t0)*1000.0,3)),3)
+        if dry_run:
+            return {
+                'ok':True,
+                'work':compiled,
+                'warnings':applied.get('warnings',[]),
+                'errors':[],
+                'compiled_ms':compiled_ms,
+                'style_pack':compiled.get('style_pack'),
+                'ref_id':applied.get('ref_id'),
+                'archetype':applied.get('archetype'),
+                'grounding':applied.get('grounding'),
+                'dry_run':True,
+            }
+        renderer=compiled.get('renderer') or 'hybrid'
+        if not rs.is_valid_renderer(renderer):
+            renderer='hybrid'
+        output=rs.settings({**p,'renderer':renderer},d.get('export_settings',p.get('export_settings',{})))
+        updates={
+            'timeline':compiled['timeline'],
+            'layers':compiled['layers'],
+            'v2_clips':compiled.get('v2_clips',[]),
+            'caption_track':compiled.get('caption_track'),
+            'audio_tracks':compiled.get('audio_tracks'),
+            'film_finish':compiled.get('film_finish'),
+            'style_pack':compiled.get('style_pack'),
+            'edit_spec':compiled.get('edit_spec') or applied.get('edit_spec'),
+            'ratio':compiled.get('ratio',aspect),
+            'renderer':renderer,
+            'typography':typo.settings(compiled.get('typography',p.get('typography'))),
+            'voiceover':vo.settings(p),
+            'export_settings':output,
+            'draft_reason':str(d.get('reason') or f'Reference Gateway: {applied.get("ref_id") or compiled.get("style_pack","")}')[:2000],
+            'draft_origin':'reference_gateway',
+            'draft_memory_revision':pm.memory(p)['revision'],
+            'updated':time.time(),
+        }
+        history(p)
+        if new_work or not p.get('active_work_id'):
+            works.checkpoint(p,DATA/p['id'])
+            candidate=copy.deepcopy(p); candidate.update(updates)
+            work_title=str(d.get('title') or custom_headline or f'ستايل مرجعي · {compiled.get("style_pack","")}')[:100]
+            works.begin(p,DATA/p['id'],work_title,edit=works.state(candidate))
+        p.update(updates)
+        save(p)
+        wid=p['active_work_id']
+        fp=edit_fingerprint(p)
+        return {
+            'ok':True,
+            'work':compiled,
+            'warnings':applied.get('warnings',[]),
+            'errors':[],
+            'compiled_ms':compiled_ms,
+            'project_id':p['id'],
+            'work_id':wid,
+            'memory_revision':pm.memory(p)['revision'],
+            'edit_fingerprint':fp,
+            'base_fingerprint':fp,
+            'style_pack':compiled.get('style_pack'),
+            'ref_id':applied.get('ref_id'),
+            'archetype':applied.get('archetype'),
+            'aspect':compiled.get('ratio',aspect),
+            'grounding':applied.get('grounding'),
+            'editor_url':'http://'+host+'/?project='+p['id']+'&work='+wid,
+            'review_url':f'/review/{p["id"]}/{wid}',
+        }
+
+def reference_gateway_verify_parity_request(d):
+    if not isinstance(d,dict): raise ApiError('طلب فحص تطابق الحركة غير صالح',400)
+    ref_id=str(d.get('ref_id') or '').strip() or None
+    if ref_id and not _SAFE_REF_GATEWAY_ID_RE.fullmatch(ref_id):
+        raise ApiError('معرّف المرجع غير صالح',400)
+    # 1. Resolve reference video path (strictly read-only)
+    ref_path=None
+    raw_ref_path=str(d.get('reference_path') or '').strip()
+    if raw_ref_path:
+        cand=Path(raw_ref_path).expanduser().resolve()
+        if not cand.is_file(): raise ApiError('ملف الفيديو المرجعي غير موجود على القرص',404)
+        if cand.suffix.lower() not in VIDEO: raise ApiError('الفيديو المرجعي بصيغة غير مدعومة',400)
+        ref_path=cand
+    elif ref_id:
+        ref_dir=(rg.gateway_cache_dir(DATA)/ref_id).resolve()
+        if not ref_dir.is_relative_to(rg.gateway_cache_dir(DATA).resolve()):
+            raise ApiError('مسار المرجع غير مسموح',403)
+        kept=ref_dir/'source_ref.mp4'
+        if kept.is_file():
+            ref_path=kept
+        else:
+            try:
+                analysis=rg.load_reference_analysis(DATA,ref_id)
+            except FileNotFoundError:
+                raise ApiError(f'تحليل المرجع غير موجود: {ref_id}',404)
+            src_meta=analysis.get('source') if isinstance(analysis.get('source'),dict) else {}
+            for cand_str in (analysis.get('kept_video_path'),src_meta.get('path'),src_meta.get('local_path')):
+                if isinstance(cand_str,str) and cand_str.strip():
+                    cand=Path(cand_str).expanduser().resolve()
+                    if cand.is_file() and cand.suffix.lower() in VIDEO:
+                        ref_path=cand
+                        break
+        if ref_path is None:
+            raise ApiError('الفيديو المرجعي المحفوظ مو موجود لهذا الـ ref_id — مرّر reference_path أو أعد تحليل الرابط مع keep_video=true',404)
+    elif d.get('ref_project_id') and d.get('ref_asset_id'):
+        rp=project(str(d['ref_project_id']))
+        ra=next((a for a in rp.get('assets',[]) if a['id']==str(d['ref_asset_id'])),None)
+        if not ra: raise ApiError('المقطع المرجعي مو مربوط بالمشروع',404)
+        cand=Path(ra['path']).expanduser().resolve()
+        if not cand.is_file(): raise ApiError('ملف المقطع المرجعي غير موجود على القرص',404)
+        ref_path=cand
+    else:
+        raise ApiError('حدد ref_id أو reference_path للفيديو المرجعي',400)
+
+    # 2. Resolve clone/rendered video path (strictly read-only)
+    clone_path=None
+    resolved_pid=None
+    resolved_wid=None
+    resolved_ver=None
+    raw_clone_path=str(d.get('clone_path') or d.get('mp4_path') or '').strip()
+    if raw_clone_path:
+        cand=Path(raw_clone_path).expanduser().resolve()
+        if not cand.is_file(): raise ApiError('ملف الفيديو المصدّر غير موجود على القرص',404)
+        if cand.suffix.lower() not in VIDEO: raise ApiError('ملف المقارنة بصيغة غير مدعومة',400)
+        clone_path=cand
+    else:
+        pid=str(d.get('project_id') or d.get('id') or '').strip()
+        if not pid: raise ApiError('حدد clone_path أو project_id (مع تصدير جاهز) للمقارنة',400)
+        p=project(pid)
+        req_wid=str(d.get('work_id') or '').strip() or None
+        req_ver=str(d.get('export_version') or d.get('version') or '').strip() or None
+        exps=p.get('exports') or []
+        wid=req_wid or p.get('active_work_id')
+        if req_ver:
+            exp=next((e for e in reversed(exps) if e.get('version')==req_ver and (not req_wid or e.get('work_id')==req_wid)),None)
+        elif wid:
+            exp=next((e for e in reversed(exps) if e.get('work_id')==wid),None)
+        else:
+            exp=exps[-1] if exps else None
+        if not exp: raise ApiError('لا يوجد ملف تصدير جاهز لهذا العمل — صدّر الفيديو أولاً أو مرّر clone_path',404)
+        cand=Path(exp['path']).expanduser().resolve()
+        if not cand.is_relative_to(DATA.resolve()):
+            raise ApiError('مسار ملف التصدير خارج مجلد البيانات المسموح',403)
+        if not cand.is_file():
+            raise ApiError('ملف التصدير غير موجود على القرص',404)
+        clone_path=cand
+        resolved_pid=p['id']
+        resolved_wid=exp.get('work_id')
+        resolved_ver=exp.get('version')
+
+    sample_fps=max(4.0,min(20.0,float(d.get('sample_fps',mp_parity.DEFAULT_SAMPLE_FPS))))
+    sheet_frames=max(4,min(12,int(d.get('sheet_frames',8))))
+    max_lag_sec=max(0.2,min(5.0,float(d.get('max_lag_sec',mp_parity.DEFAULT_MAX_LAG_SEC))))
+
+    report=mp_parity.compare_reference_vs_clone(
+        ref_path,
+        clone_path,
+        data_dir=DATA,
+        ref_id=ref_id,
+        sample_fps=sample_fps,
+        max_lag_sec=max_lag_sec,
+        sheet_frames=sheet_frames,
+    )
+    diff_sheet_url=None
+    if report.get('diff_sheet_path'):
+        if report.get('ref_id') and _SAFE_REF_GATEWAY_ID_RE.fullmatch(str(report['ref_id'])):
+            diff_sheet_url=f'/ref-gateway/{report["ref_id"]}/parity_diff_sheet.png'
+        elif report.get('run_id') and _SAFE_REF_GATEWAY_ID_RE.fullmatch(str(report['run_id'])):
+            diff_sheet_url=f'/motion-parity/{report["run_id"]}/parity_diff_sheet.png'
+    out={'ok':True,**report,'diff_sheet_url':diff_sheet_url}
+    if resolved_pid: out['project_id']=resolved_pid
+    if resolved_wid: out['work_id']=resolved_wid
+    if resolved_ver: out['export_version']=resolved_ver
+    return out
+
 FONT_MIMES={'.ttf':'font/ttf','.otf':'font/otf','.woff2':'font/woff2','.ttc':'font/collection'}
 
 class H(BaseHTTPRequestHandler):
@@ -1811,6 +2436,9 @@ class H(BaseHTTPRequestHandler):
             path=unquote(parsed.path); parts=path.strip('/').split('/')
             q=parse_qs(parsed.query)
             if path=='/api/voicestudio':return self.send_json(vs.status())
+            if path=='/api/elevenlabs/status':return self.send_json(el.status())
+            if path=='/api/elevenlabs/voices':
+                return self.send_json(el.list_voices(category=q.get('category',[None])[0],search=q.get('search',[None])[0]))
             if path=='/api/motion-bank':return self.send_json(mb.public(DATA))
             if path=='/api/fonts':
                 arabic_only=str(q.get('arabic_only',[''])[0]).lower() in ('1','true','yes')
@@ -1837,9 +2465,38 @@ class H(BaseHTTPRequestHandler):
                     pk['caption_theme']=pk.get('captions',{}).get('theme')
                     pk['depth_behind_subject']=bool(pk.get('surface',{}).get('depth_behind_subject'))
                     if pk.get('custom') and pk.get('contact_sheet_path') and Path(pk['contact_sheet_path']).is_file():
-                        pk['contact_sheet_url']=f'/style-extract/{pk["id"]}/contact_sheet.png'
+                        ref_meta=(pk.get('source_info') or {}).get('ref_id') or (pk.get('extracted_metrics') or {}).get('ref_id')
+                        if pk.get('origin')=='reference_gateway' and isinstance(ref_meta,str) and _SAFE_REF_GATEWAY_ID_RE.fullmatch(ref_meta):
+                            pk['contact_sheet_url']=f'/ref-gateway/{ref_meta}/contact_sheet.png'
+                            if (rg.gateway_cache_dir(DATA)/ref_meta/'hook_strip.png').is_file():
+                                pk['hook_strip_url']=f'/ref-gateway/{ref_meta}/hook_strip.png'
+                        else:
+                            pk['contact_sheet_url']=f'/style-extract/{pk["id"]}/contact_sheet.png'
                     packs.append(pk)
                 return self.send_json({'style_packs':packs,'packs':packs,'project_id':pid_q or None,'count':len(packs)})
+            if path=='/api/reference-gateway/history':
+                return self.send_json(reference_gateway_history_request())
+            if len(parts)==4 and parts[:3]==['api','reference-gateway','history']:
+                return self.send_json(reference_gateway_detail_request(parts[3]))
+            if parts and parts[0]=='ref-gateway':
+                if len(parts)!=3: raise ApiError('مسار غير مسموح',400)
+                ref_id_req,fname_req=parts[1],parts[2]
+                if not _SAFE_REF_GATEWAY_ID_RE.fullmatch(ref_id_req): raise ApiError('معرّف المرجع غير صالح',400)
+                if fname_req not in _REF_GATEWAY_ALLOWED_FILES: raise ApiError('الملف غير مسموح',403)
+                base=rg.gateway_cache_dir(DATA).resolve()
+                target=(base/ref_id_req/fname_req).resolve()
+                if not target.is_relative_to(base): raise ApiError('مسار غير مسموح',403)
+                if not target.is_file(): return self.send_json({'error':'الملف مو موجود'},404)
+                return self.file(target)
+            if parts and parts[0]=='motion-parity':
+                if len(parts)!=3 or parts[2]!='parity_diff_sheet.png': raise ApiError('مسار غير مسموح',403)
+                run_id_req=parts[1]
+                if not _SAFE_REF_GATEWAY_ID_RE.fullmatch(run_id_req): raise ApiError('معرّف الفحص غير صالح',400)
+                base=(DATA/'.render-cache'/'motion-parity').resolve()
+                target=(base/run_id_req/'parity_diff_sheet.png').resolve()
+                if not target.is_relative_to(base): raise ApiError('مسار غير مسموح',403)
+                if not target.is_file(): return self.send_json({'error':'الملف مو موجود'},404)
+                return self.file(target)
             if len(parts)==4 and parts[:2]==['api','review']:
                 return self.send_json(review_get_request(parts[2],parts[3]))
             if len(parts)==3 and parts[0]=='style-extract' and parts[2]=='contact_sheet.png':
@@ -1874,7 +2531,7 @@ class H(BaseHTTPRequestHandler):
             if len(parts)==3 and parts[:2]==['motion-bank','previews'] and re.fullmatch(r'(0[1-9]|[1-9][0-9]|100)\.mp4',parts[2]):return self.file(ROOT/'motion-bank/previews'/parts[2])
             if len(parts)==3 and parts[:2]==['motion-bank','posters'] and re.fullmatch(r'(0[1-9]|[1-9][0-9]|100)\.jpg',parts[2]):return self.file(ROOT/'motion-bank/posters'/parts[2])
             if path=='/api/projects': return self.send_json([{'id':p['id'],'name':p['name'],'source':p['source'],'analysis_at':p['analysis_at']} for f in DATA.glob('*/project.json') for p in [read(f)]])
-            if path=='/api/health': return self.send_json({'studio_version':json.loads((ROOT/'plugin.json').read_text())['version'],'motion_bank':{'catalog':len(mb.catalog()),'native_layers':len(mb.SUPPORTED)},'codex':bool(CODEX),'ffmpeg':bool(FFMPEG),'font':FONT.exists(),'hybrid':hybrid_ready(),'hyperframes':hf.ready(),'remotion':rm.ready(),'cutout':co.ready(),'vision_cutout':vc.is_available(),'style_packs':len(sp.list_style_packs(data_dir=DATA)),'builtin_style_packs':len(sp.BUILTIN_STYLE_PACK_IDS),'review_page':True,'export_qa':True,'style_extractor':True,'fonts':len(typo.discover_fonts()),'transcription':Path(os.environ.get('SADEQ_ASR_PYTHON',str(ROOT/'.venv-asr/bin/python'))).exists()})
+            if path=='/api/health': return self.send_json({'studio_version':json.loads((ROOT/'plugin.json').read_text())['version'],'motion_bank':{'catalog':len(mb.catalog()),'native_layers':len(mb.SUPPORTED)},'codex':bool(CODEX),'ffmpeg':bool(FFMPEG),'font':FONT.exists(),'hybrid':hybrid_ready(),'hyperframes':hf.ready(),'remotion':rm.ready(),'cutout':co.ready(),'vision_cutout':vc.is_available(),'vision_ocr':bool(vocr.is_available()),'reference_gateway':True,'motion_parity':True,'elevenlabs':el.status(check_sdk=False)['configured'],'style_packs':len(sp.list_style_packs(data_dir=DATA)),'builtin_style_packs':len(sp.STYLE_PACK_IDS),'review_page':True,'export_qa':True,'style_extractor':True,'fonts':len(typo.discover_fonts()),'transcription':Path(os.environ.get('SADEQ_ASR_PYTHON',str(ROOT/'.venv-asr/bin/python'))).exists()})
             if len(parts)==4 and parts[:2]==['api','timeline-media']:
                 p=project(parts[2]);q=parse_qs(urlparse(self.path).query);kind=q.get('kind',['video'])[0]
                 if kind not in ['video','voice']:raise ValueError('نوع معاينة غير صالح')
@@ -1921,6 +2578,12 @@ class H(BaseHTTPRequestHandler):
                 p=project(parts[1]); a=next((a for a in p.get('voiceover_assets',[]) if a['id']==parts[2]),None)
                 if not a: raise ValueError('تعليق صوتي غير معروف')
                 return self.file(Path(a['path']))
+            if len(parts)==3 and parts[0]=='sfx':
+                p=project(parts[1]); a=next((a for a in p.get('sfx_assets',[]) if a['id']==parts[2]),None)
+                if not a: raise ValueError('مؤثر صوتي غير معروف')
+                target=Path(a['path']).resolve()
+                if not target.is_relative_to((DATA/p['id']/'sfx').resolve()): raise ValueError('مسار غير مسموح')
+                return self.file(target)
             if len(parts)==4 and parts[0]=='export':
                 p=project(parts[1]); e=next((e for e in p['exports'] if e['version']==parts[2]),None)
                 if not e or parts[3]!='final.mp4': raise ValueError('تصدير غير معروف')
@@ -1970,12 +2633,22 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json({'error':'غير موجود'},404)
             if path=='/api/extract-style':
                 return self.send_json(extract_style_request(d))
+            if path=='/api/reference-gateway/analyze':
+                return self.send_json(reference_gateway_analyze_request(d))
+            if path=='/api/reference-gateway/apply':
+                return self.send_json(reference_gateway_apply_request(d,host))
+            if path=='/api/reference-gateway/verify-parity':
+                return self.send_json(reference_gateway_verify_parity_request(d))
             if path=='/api/style-packs/delete':
                 return self.send_json(delete_style_pack_request(d.get('pack_id') or d.get('id')))
             if path=='/api/export-qa':
                 return self.send_json(export_qa_request(d))
             if path=='/api/audit-transcript':
                 return self.send_json(audit_transcript_request(d))
+            if path=='/api/elevenlabs/tts':
+                return self.send_json(elevenlabs_generate_voiceover_request(d))
+            if path=='/api/elevenlabs/sfx':
+                return self.send_json(elevenlabs_generate_sfx_request(d))
             if path=='/api/motion-bank':
                 with LOCK:
                     if d.get('action')=='plan':
@@ -2164,7 +2837,7 @@ class H(BaseHTTPRequestHandler):
                         save(p);return self.send_json(public_project(p))
                     versions=sorted((DATA/pid/'versions').glob('*.json'))
                     if not versions: raise ValueError('ماكو تعديل سابق')
-                    retained={k:p.get(k) for k in ['results','reviews','video_analyses','project_memory','memory_documents','approved_reference_ids','knowledge_documents','last_analysis','analysis_at','profile','voiceover_assets','overlay_assets'] if k in p}; p=read(versions[-1]); old_colors=p['profile']['colors']; p.update(retained); p['profile']['colors']=old_colors; versions[-1].unlink()
+                    retained={k:p.get(k) for k in ['results','reviews','video_analyses','project_memory','memory_documents','approved_reference_ids','knowledge_documents','last_analysis','analysis_at','profile','voiceover_assets','sfx_assets','overlay_assets'] if k in p}; p=read(versions[-1]); old_colors=p['profile']['colors']; p.update(retained); p['profile']['colors']=old_colors; versions[-1].unlink()
                 elif path=='/api/asset':
                     a=next(a for a in p['assets'] if a['id']==d['asset']); a.update(probe(Path(a['path'])))
                 elif path=='/api/link':

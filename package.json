@@ -1,6 +1,6 @@
 {
   "name": "sadeq-studio",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "description": "Project-aware agent video workflow and local Arabic timeline editor by Sadeq Ammar",
   "private": true,
   "author": "Sadeq Ammar",
@@ -14,6 +14,7 @@
     "check": "node --check app.js"
   },
   "dependencies": {
+    "@elevenlabs/elevenlabs-js": "^2.81.0",
     "@remotion/bundler": "4.0.534",
     "@remotion/media": "4.0.534",
     "@remotion/renderer": "4.0.534",
