@@ -91,7 +91,7 @@ def generated(p,name,folder):
                 relative=source.relative_to(folder).as_posix()
                 sections.append(f'[التفريغ TXT]({relative}/transcript.txt) · [التفريغ SRT]({relative}/transcript.srt)')
         entries.append('\n\n'.join(sections))
-    labels={'user_edit':'تعديل يدوي على الهوية','evidence_update':'تحديث من الأدلة','markdown_import':'استيراد تعديل من ملف MD','markdown_edit':'تعديل الملاحظات من ملف MD','user_notes':'تعديل ملاحظات المشروع'}
+    labels={'user_edit':'تعديل يدوي على الهوية','evidence_update':'تحديث من الأدلة','markdown_import':'استيراد تعديل من ملف MD','markdown_edit':'تعديل الملاحظات من ملف MD','user_notes':'تعديل ملاحظات المشروع','review_learning':'تعلّم تلقائي من صفحة المراجعة'}
     log=[labels.get(x['kind'],str(x['kind'])) for x in m.get('learning_log',[])]
     outcomes=[]
     for r in p.get('results',[])[-20:]: outcomes.append(f'{r.get("post_key", "منشور")} — {r.get("views", "غير متوفر")} مشاهدة بعد {r.get("window_hours", "؟")} ساعة؛ أرقام مدخلة، مو توقع انتشار.')

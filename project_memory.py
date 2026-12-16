@@ -51,6 +51,48 @@ def set_notes(p,text,kind='user_notes'):
     p['project_memory']=m
     return m
 
+_CATEGORY_AR={'caption':'كابشن','card':'بطاقة','audio':'صوت','cut':'قص','color':'ألوان','general':'عام'}
+
+def record_review_learning(p,resolved_notes,resolution=''):
+    """Append concise, deduplicated editing preferences from resolved review notes into project memory (LEARNINGS.md).
+
+    Preserves all existing user notes and caps total notes length safely under 12,000 chars.
+    """
+    if not isinstance(resolved_notes,list) or not resolved_notes:
+        m=memory(p)
+        return {'recorded':[],'memory_revision':m['revision']}
+    m=memory(p)
+    existing=str(m.get('notes','') or '').strip()
+    existing_lines=[ln.strip() for ln in existing.splitlines() if ln.strip()]
+    existing_norm={ln.casefold() for ln in existing_lines}
+    res_clean=str(resolution or '').strip()[:160]
+    new_lines=[]
+    for n in resolved_notes:
+        if not isinstance(n,dict): continue
+        txt=str(n.get('text') or '').strip()[:180]
+        if not txt: continue
+        cat=_CATEGORY_AR.get(str(n.get('category') or 'general'),'عام')
+        note_res=str(n.get('resolution') or res_clean).strip()[:160]
+        entry=f'- [مراجعة · {cat}] {txt}'+(f' ← التعديل المعتمد: {note_res}' if note_res else '')
+        if entry.casefold() not in existing_norm:
+            existing_norm.add(entry.casefold())
+            new_lines.append(entry)
+    if not new_lines:
+        return {'recorded':[],'memory_revision':m['revision']}
+    combined=('\n'.join(existing_lines+new_lines)) if existing_lines else '\n'.join(new_lines)
+    # Keep newest lines if approaching 12,000-char memory document cap
+    while len(combined)>11600 and len(existing_lines)>0:
+        existing_lines.pop(0)
+        combined='\n'.join(existing_lines+new_lines)
+    if len(combined)>11800:
+        combined=combined[-11800:]
+    m['notes']=combined.strip()
+    m['revision']+=1
+    m['updated']=time.time()
+    m['learning_log']=(m.get('learning_log',[])+[{'at':m['updated'],'kind':'review_learning','count':len(new_lines)}])[-30:]
+    p['project_memory']=m
+    return {'recorded':new_lines,'memory_revision':m['revision']}
+
 def references(p):
     import video_library as vl
     ids=set(p.get('approved_reference_ids',[])); out=[]

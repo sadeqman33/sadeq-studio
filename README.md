@@ -1,6 +1,6 @@
 # Sadeq Studio · صادق ستوديو
 
-**By Sadeq Ammar (`sadeqman33`) · v0.22.0**
+**By Sadeq Ammar (`sadeqman33`) · v0.23.0**
 
 A standalone, local-first, project-aware AI video production studio and Arabic/English RTL timeline editor for macOS (Apple Silicon optimized).
 
@@ -62,7 +62,7 @@ Modules: `motion_parity.py`, `skills/motion-reconstruct/`
 Verifies any rendered Sadeq Studio export against its reference video (zero Bun, pure Python + FFmpeg + Pillow + optional NumPy):
 - Extracts `10 fps` temporal motion-activity curves, luminance trajectories, and burst easing/spring signatures (`snap_cut`, `easeOutCubic_decel`, `easeInCubic_accel`, `easeInOut_bell`, `spring_overshoot`, `sustained_motion`).
 - Computes sub-frame cross-correlation timing lag in milliseconds (`motion_timing_lag_ms`), `100 ms` audio/SFX envelope sync (`audio_sync_pct`, `audio_timing_lag_ms`), luminance-arc match, and content-agnostic blurred structural similarity (`blurred_structure_pct`).
-- Renders a labeled 3-row **`REF | CLONE | DIFF HEATMAP`** proof sheet PNG (`parity_diff_sheet.png`) under `<SADEQ_DATA_DIR>/.render-cache/` and outputs up to 5 pinpointed Arabic drift fixes (`global_timing_offset`, `motion_energy_gap`, `tone_exposure_gap`, `audio_sfx_gap`) for surgical iteration with `patch_beat`.
+- Renders a labeled 3-row **`REF | CLONE | DIFF HEATMAP`** proof sheet PNG (`parity_diff_sheet.png`) plus **Adaptive High-FPS Frame Window** strips (`extract_adaptive_window` / `--inspect-at <sec>`, focusing 2–8 fps around any drift timestamp without wasting tokens on the full clip) under `<SADEQ_DATA_DIR>/.render-cache/`, and outputs up to 5 pinpointed Arabic drift fixes (`global_timing_offset`, `motion_energy_gap`, `tone_exposure_gap`, `audio_sfx_gap`) for surgical iteration with `patch_beat`.
 
 ### 3. 12 Built-in Arabic + English Style Packs & Universal Craft Playbook
 Modules: `style_packs.py`, `style_compiler.py`, `skills/sadeq-studio/references/craft-playbook.md`
@@ -81,8 +81,8 @@ Backed by `craft-playbook.md` encoding the **70/20/10 Transition Budget**, **3-P
 ### 4. 3-Tier AI Style DSL, Timeline v2 & Rich Visual System
 Modules: `timeline_v2.py`, `layers.py`, `captions.py`, `motion_math.py`, `motion_bank.py`, `typography.py`, `vision_cutout.swift`, `vision_cutout.py`
 
-- **Compact `sadeq.edit_spec.v1` Beat Sheet:** 14 high-level macros (`depth_hook_title`, `camera_punch_in`, `glass_stat_card`, `editorial_callout`, `hairline_frame`, `device_mockup`, `rtl_checklist`, `lower_third`, `stack_tags`, `paper_quote`, `glass_arch`, `pip_mode`, `music`, `voiceover`) compile deterministically (`<50 ms`) into **Timeline v2** (`sadeq.timeline.v2`).
-- **11 Structured Overlay Cards + Media Layers:** `text`, `image`, `icon`, `calloutFrame`, `hairlineFrame`, `deviceMockup` (3D-tilted CSS), `glassStat`, `rtlChecklist`, `lowerThird`, `stackTag`, `progressBar`, `depthTitle`, `glassArch`, `paperQuote` — all independently movable, trimmable, lockable (`locked: true`), and multi-selectable in the browser editor.
+- **Compact `sadeq.edit_spec.v1` Beat Sheet & Anti-AI-Slop Craft Linter:** 16 high-level macros (`depth_hook_title`, `camera_punch_in`, `glass_stat_card`, `editorial_callout`, `hairline_frame`, `device_mockup`, `rtl_checklist`, `lower_third`, `stack_tags`, `paper_quote`, `glass_arch`, `chat_message`, `data_chart`, `pip_mode`, `music`, `voiceover`) compile deterministically (`<50 ms`) into **Timeline v2** (`sadeq.timeline.v2`), backed by an automatic `<1 ms` **Anti-AI-Slop Craft Audit** (`craft_score` 0–100, `craft_grade`, `slop_warnings`) catching neon AI cliché palettes, low WCAG contrast, card overcrowding, glassmorphism overuse, copy bloat, and robotic linear motion before rendering.
+- **13 Structured Overlay Cards + Media Layers:** `text`, `image`, `icon`, `calloutFrame`, `hairlineFrame`, `deviceMockup` (3D-tilted CSS), `glassStat`, `rtlChecklist`, `lowerThird`, `stackTag`, `progressBar`, `depthTitle`, `glassArch`, `paperQuote`, plus **`chatMessage`** (Arabic-RTL iOS/WhatsApp message thread card) and **`dataChart`** (editorial horizontal bar chart card with proportional percentage auto-scaling & tabular `<bdi dir="ltr">` numerals) — all independently movable, trimmable, lockable (`locked: true`), and multi-selectable in the browser editor.
 - **Smart Arabic Kashida `headGap` + Apple Vision 1080p/4K Cutout:** On-demand compiled macOS Swift helper (`VNGeneratePersonSegmentationRequest` + `VNDetectFaceRectanglesRequest`) delivers 1080p/4K60 alpha mattes with hair border decontamination (`--decontaminate`), progressive 3-plane `rackFocus`, and head-box-aware dual-joining Arabic Kashida behind the speaker.
 - **Disney Motion Timing & Motion Bank:** Asymmetric `enter`/`exit`/`move`/`settle` curves, analytical damped springs, anticipation, volume-preserving squash & stretch, follow-through, arcs, 180° shutter directional motion blur, plus a 100-entry local Motion Bank reference catalog (16 native executable Studio layer effects).
 - **Decoupled Chest-Safe Captions & Dynamic Local Font Registry:** 5 caption themes (`One Loud Word`, chest safe zone `y = 56..70%`, `x < 85%`, whole-word RTL) plus automatic local SFNT/variable font discovery across `SADEQ_FONT_DIR`, `~/Library/Fonts`, `/Library/Fonts`, and `/System/Library/Fonts`.
@@ -101,7 +101,7 @@ Modules: `hybrid_renderer.py`, `sprite_baker.cjs`, `procedural_assets.py`, `remo
 ### 6. Timestamped Review Page, Automated Export QA & Speech Alignment
 Modules: `review.html`, `review.js`, `review_notes.py`, `export_qa.py`, `speech_worker.py`, `prosody_align.py`, `speech_edit.py`
 
-- **Timestamped Review Page (`/review/<project>/<work>`):** Version switcher, synchronized side-by-side Before/After player, click-on-video `(x%, y%)` spatial pins across 6 Arabic categories, frame-accurate stepping, auto-resolved clip/source_t/caption/beat context, structured Iraqi Arabic `agent_brief`, and local approval + direct MP4 download.
+- **Timestamped Review Page (`/review/<project>/<work>`) & Automatic Review-to-`LEARNINGS.md` Memory:** Version switcher, synchronized side-by-side Before/After player, click-on-video `(x%, y%)` spatial pins across 6 Arabic categories, frame-accurate stepping, auto-resolved clip/source_t/caption/beat context, structured Iraqi Arabic `agent_brief`, **automatic deduplicated persistence of resolved feedback into `LEARNINGS.md`** (`save_to_learnings=true` default so future videos remember your exact visual/audio preferences without repeating them), and local approval + direct MP4 download.
 - **5-Check Automated Export QA (`export_qa.py`):** Verifies stream metadata (H.264/HEVC, AAC, yuv420p, BT.709 color tags, `moov`-before-`mdat` faststart), `blackdetect`, `freezedetect` (with intentional still-clip exemptions), EBU R128 `-14 LUFS`/true-peak/silence, and RGB24 source-to-export color fidelity.
 - **Local ASR, Apache-2.0 Word Alignment & Hallucination Audit:** Apple Silicon MLX Whisper + Silero VAD + commercial-safe Apache-2.0 CTC word alignment (`wav2vec2-large-xlsr-53-arabic` / `wav2vec2-base-960h`; non-commercial MMS/CC-BY-NC strictly blocked), prosody emphasis/pause extraction, take selection (`speech_edit.py`), and diagnostic `audit_transcript` (never fabricates speech).
 

@@ -156,6 +156,7 @@ def main(argv=None):
             cmd.add_argument('--note-ids',nargs='+',default=[])
             cmd.add_argument('--resolution',default='')
             cmd.add_argument('--reopen',action='store_true')
+            cmd.add_argument('--no-save-learnings',action='store_true')
         if name=='cutout':
             cmd.add_argument('--clip',required=True);cmd.add_argument('--work',required=True);cmd.add_argument('--base-fingerprint',required=True);cmd.add_argument('--mode',choices=['blur','color'],default='blur');cmd.add_argument('--color',default='#172a25')
         if name=='analyze':cmd.add_argument('--all',action='store_true')
@@ -429,7 +430,13 @@ def main(argv=None):
             else:
                 note_ids=list(dict.fromkeys([*(args.note_id or []),*(args.note_ids or [])]))
                 if not note_ids: raise ValueError('حدد --note-id أو --note-ids على الأقل')
-                payload={'note_ids':note_ids,'resolution':args.resolution,'reopen':bool(args.reopen),'status':'open' if args.reopen else 'resolved'}
+                payload={
+                    'note_ids':note_ids,
+                    'resolution':args.resolution,
+                    'reopen':bool(args.reopen),
+                    'status':'open' if args.reopen else 'resolved',
+                    'save_to_learnings':(not bool(args.no_save_learnings)) and (not bool(args.reopen)),
+                }
                 result=client.call(f'/api/review/{pid}/{wid}/resolve',payload)
         elif args.action=='audit-transcript':
             result=client.call('/api/audit-transcript',{'project_id':pid,'asset_id':args.asset})

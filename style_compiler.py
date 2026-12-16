@@ -44,6 +44,8 @@ SUPPORTED_MACROS = (
     'stack_tags',
     'paper_quote',
     'glass_arch',
+    'chat_message',
+    'data_chart',
     'pip_mode',
     'music',
     'voiceover',
@@ -58,6 +60,8 @@ FOREGROUND_CARD_MACROS = {
     'stack_tags',
     'paper_quote',
     'lower_third',
+    'chat_message',
+    'data_chart',
 }
 
 # Bound Arabic prepositions, conjunctions, demonstratives & particles that must
@@ -382,6 +386,194 @@ def _tighten_clip_silences(
     return out
 
 
+def _parse_hex_rgb(val: Any) -> tuple[int, int, int] | None:
+    if not isinstance(val, str):
+        return None
+    s = val.strip()
+    if not s.startswith('#'):
+        return None
+    h = s[1:]
+    if len(h) == 3:
+        h = ''.join(ch * 2 for ch in h)
+    if len(h) not in (6, 8):
+        return None
+    try:
+        return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+    except ValueError:
+        return None
+
+
+def _rel_luminance(rgb: tuple[int, int, int]) -> float:
+    def _lin(c: int) -> float:
+        u = c / 255.0
+        return u / 12.92 if u <= 0.03928 else ((u + 0.055) / 1.055) ** 2.4
+    return 0.2126 * _lin(rgb[0]) + 0.7152 * _lin(rgb[1]) + 0.0722 * _lin(rgb[2])
+
+
+def _wcag_contrast_ratio(fg: tuple[int, int, int], bg: tuple[int, int, int]) -> float:
+    l1, l2 = _rel_luminance(fg), _rel_luminance(bg)
+    hi, lo = max(l1, l2), min(l1, l2)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+# Cliché generic AI purple/cyan/neon hues that look plastic unless pinned by project brand memory
+_AI_SLOP_CLICHE_HEXES = {
+    '#8B5CF6', '#7C3AED', '#6366F1', '#A855F7', '#9333EA',
+    '#00FFFF', '#00F5FF', '#06B6D4', '#FF00FF', '#EC4899',
+}
+
+
+def audit_anti_ai_slop(
+    spec: dict[str, Any],
+    *,
+    data_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Deterministic Anti-AI-Slop visual craft audit for `sadeq.edit_spec.v1` (<1ms, pure Python).
+
+    Catches generic AI design clichés (neon purple/cyan overrides, glassmorphism overuse,
+    foreground card overcrowding, wordy Arabic hooks, robotic linear motion, and low WCAG contrast)
+    before rendering. Never mutates the spec or blocks compilation; returns craft_score (0..100)
+    and actionable bilingual warnings.
+    """
+    slop_warnings: list[dict[str, Any]] = []
+    penalty = 0
+
+    def flag(code: str, field: str, message: str, *, weight: int, item_id: str | None = None, index: int | None = None) -> None:
+        nonlocal penalty
+        penalty += weight
+        slop_warnings.append({
+            'code': code,
+            'field': field,
+            'item_id': item_id,
+            'index': index,
+            'message': message,
+        })
+
+    clips = spec.get('clips') if isinstance(spec.get('clips'), list) else []
+    total_dur = 0.0
+    for c in clips:
+        if isinstance(c, dict) and c.get('role', 'a_roll') != 'b_roll':
+            if _is_finite_num(c.get('start')) and _is_finite_num(c.get('end')):
+                spd = float(c.get('speed', 1.0)) if _is_finite_num(c.get('speed', 1.0)) and float(c.get('speed', 1.0)) > 0 else 1.0
+                total_dur += max(0.0, (float(c['end']) - float(c['start'])) / spd)
+
+    beats = spec.get('beats') if isinstance(spec.get('beats'), list) else []
+    fg_card_count = 0
+    glass_heavy_count = 0
+    for idx, b in enumerate(beats):
+        if not isinstance(b, dict):
+            continue
+        bid = str(b.get('id') or f'beat_{idx + 1}')
+        macro = str(b.get('macro') or '')
+        if macro in FOREGROUND_CARD_MACROS:
+            fg_card_count += 1
+        if macro in ('glass_stat_card', 'glass_arch') or b.get('glass') is True:
+            glass_heavy_count += 1
+
+        # 1. Generic AI neon purple/cyan override cliché
+        for ck in ('color', 'accent', 'accent_color', 'accentColor', 'background', 'paper_tone'):
+            raw_c = b.get(ck)
+            if isinstance(raw_c, str) and raw_c.strip().upper() in _AI_SLOP_CLICHE_HEXES:
+                flag(
+                    'anti_ai_slop_neon_palette',
+                    f'beats.{ck}',
+                    f'Beat {bid} uses cliché AI neon color {raw_c} — prefer project brand palette or warm editorial accents.',
+                    weight=12,
+                    item_id=bid,
+                    index=idx,
+                )
+
+        # 2. Low WCAG contrast when caller overrides both foreground color and background/paper_tone
+        fg_rgb = _parse_hex_rgb(b.get('color'))
+        bg_rgb = _parse_hex_rgb(b.get('background') or b.get('paper_tone'))
+        if fg_rgb and bg_rgb:
+            cr = _wcag_contrast_ratio(fg_rgb, bg_rgb)
+            if cr < 4.5:
+                flag(
+                    'anti_ai_slop_low_contrast',
+                    'beats.color',
+                    f'Beat {bid} has low WCAG contrast ratio ({cr:.2f}:1 < 4.5:1) between text and surface.',
+                    weight=16,
+                    item_id=bid,
+                    index=idx,
+                )
+
+        # 3. Copy bloat on mobile hook & editorial cards
+        if macro == 'depth_hook_title':
+            hl = str(b.get('headline') or b.get('text') or '').strip()
+            wcount = len(hl.split())
+            if wcount > 6:
+                flag(
+                    'anti_ai_slop_copy_bloat',
+                    'beats.headline',
+                    f'Hook title on {bid} has {wcount} words (>6) — tighten to 2–5 punchy words for mobile impact.',
+                    weight=10,
+                    item_id=bid,
+                    index=idx,
+                )
+        elif macro == 'stack_tags':
+            tags = b.get('tags') or b.get('items') or []
+            if isinstance(tags, list) and len(tags) > 5:
+                flag(
+                    'anti_ai_slop_copy_bloat',
+                    'beats.tags',
+                    f'stack_tags on {bid} lists {len(tags)} tags (>5) — distill to 2–4 scannable tags.',
+                    weight=8,
+                    item_id=bid,
+                    index=idx,
+                )
+        elif macro == 'chat_message':
+            msgs = b.get('messages') or []
+            if isinstance(msgs, list) and len(msgs) > 4:
+                flag(
+                    'anti_ai_slop_copy_bloat',
+                    'beats.messages',
+                    f'chat_message on {bid} has {len(msgs)} bubbles (>4) — keep mobile chat threads to 2–3 crisp turns.',
+                    weight=8,
+                    item_id=bid,
+                    index=idx,
+                )
+
+        # 4. Robotic linear motion on structured cards
+        if macro in FOREGROUND_CARD_MACROS and b.get('motion') == 'plain' and b.get('spring') == 'none':
+            flag(
+                'anti_ai_slop_robotic_motion',
+                'beats.spring',
+                f'Beat {bid} disables both motion & spring — use snappy_card or editorial_settle instead of robotic linear motion.',
+                weight=8,
+                item_id=bid,
+                index=idx,
+            )
+
+    # 5. Card overcrowding across total duration
+    if total_dur >= 4.0 and fg_card_count > 0:
+        cards_per_10s = fg_card_count / (total_dur / 10.0)
+        if cards_per_10s > 3.2 or (total_dur < 15.0 and fg_card_count > 4):
+            flag(
+                'anti_ai_slop_card_overload',
+                'beats',
+                f'High card density ({fg_card_count} foreground cards in {total_dur:.1f}s) — remove redundant cards so footage breathes.',
+                weight=18,
+            )
+
+    # 6. Glassmorphism overuse
+    if glass_heavy_count > 3:
+        flag(
+            'anti_ai_slop_glass_overuse',
+            'beats',
+            f'{glass_heavy_count} glass-heavy beats stacked in one video — mix hairline/paper/clean cuts to avoid generic AI glassmorphism.',
+            weight=14,
+        )
+
+    craft_score = max(0, min(100, 100 - penalty))
+    craft_grade = 'polished' if craft_score >= 82 else ('acceptable' if craft_score >= 60 else 'slop_risk')
+    return {
+        'craft_score': craft_score,
+        'craft_grade': craft_grade,
+        'slop_warnings': slop_warnings,
+    }
+
+
 def validate_edit_spec(
     spec: Any,
     data_dir: str | Path | None = None,
@@ -525,8 +717,27 @@ def validate_edit_spec(
                     err('beats.tags', 'stack_tags requires tags, items, or text', item_id=bid, index=idx)
                 elif macro == 'paper_quote' and not (b.get('quote') or b.get('text')):
                     err('beats.quote', 'paper_quote requires quote or text', item_id=bid, index=idx)
+                elif macro == 'chat_message':
+                    msgs = b.get('messages')
+                    if not isinstance(msgs, list) or not msgs:
+                        err('beats.messages', 'chat_message requires a non-empty messages list', item_id=bid, index=idx)
+                elif macro == 'data_chart':
+                    bars = b.get('bars') or b.get('items')
+                    if not isinstance(bars, list) or len(bars) < 2:
+                        err('beats.bars', 'data_chart requires bars list with at least 2 items', item_id=bid, index=idx)
 
-    return {'ok': not errors, 'errors': errors, 'warnings': warnings}
+    slop_audit = audit_anti_ai_slop(spec, data_dir=data_dir)
+    for sw in slop_audit['slop_warnings']:
+        warnings.append(sw)
+
+    return {
+        'ok': not errors,
+        'errors': errors,
+        'warnings': warnings,
+        'craft_score': slop_audit['craft_score'],
+        'craft_grade': slop_audit['craft_grade'],
+        'slop_warnings': slop_audit['slop_warnings'],
+    }
 
 
 def _build_clip_timings(timeline: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], float]:
@@ -1481,6 +1692,130 @@ def _compile_single_beat(
         result['layers'].append(layer)
         add_sfx(beat.get('sfx', 'riser_soft'), start_t)
 
+    elif macro == 'chat_message':
+        msgs = beat.get('messages') or []
+        header = str(beat.get('header') or beat.get('title') or '').strip()
+        subtitle = str(beat.get('subtitle', '')).strip()
+        w = round(min(78.0, float(beat.get('width', 68.0 if aspect == '9:16' else 44.0)) * size_scale), 2)
+        h = round(min(40.0, float(beat.get('height', 12.0 + min(4, len(msgs)) * 6.5)) * size_scale), 2)
+        x, y = _choose_safe_card_slot(
+            aspect=aspect, width=w, height=h, start=start_t, end=end_t,
+            placement=beat.get('placement'),
+            face_box=face_box, caption_enabled=caption_enabled, caption_y=caption_y,
+            existing_boxes=occupied_boxes, explicit_x=explicit_x, explicit_y=explicit_y,
+            warnings=warnings, beat_id=bid,
+        )
+        occupied_boxes.append({'x': x, 'y': y, 'w': w, 'h': h, 'start': start_t, 'end': end_t})
+        first_txt = str(msgs[0].get('text', '') if isinstance(msgs[0], dict) else msgs[0])[:30] if msgs else 'محادثة'
+        layer = {
+            'id': _stable_id('lyr', f'{bid}|chatMessage'),
+            'type': 'chatMessage',
+            'name': f'محادثة · {(header or first_txt)[:34]}',
+            'header': header,
+            'subtitle': subtitle,
+            'theme': str(beat.get('theme', 'dark')).strip().lower(),
+            'messages': copy.deepcopy(msgs[:4]),
+            'start': start_t,
+            'end': end_t,
+            'x': x,
+            'y': y,
+            'width': w,
+            'height': h,
+            'font': typo.get('body_font', typo['display_font']),
+            'fontSize': round(float(beat.get('fontSize', 28.0)) * size_scale, 1),
+            'fontWeight': typo.get('body_weight', typo['emphasis_weight']),
+            'color': color,
+            'accentColor': accent,
+            'lineHeight': typo['line_height'],
+            'textAlign': 'right',
+            'dir': 'rtl',
+            'isolation': True,
+            'borderRadius': surface['border_radius'],
+            'glass': {
+                'enabled': True,
+                'blurPx': surface['glass_blur_px'],
+                'tint': surface['tint'],
+                'borderColor': surface['border_hairline'],
+                'borderWidth': 1.0,
+                'borderRadius': surface['border_radius'],
+            },
+            'shadow': surface['shadow'],
+            'motion': 'pop',
+            'enterDuration': enter_s,
+            'exitDuration': exit_s,
+            'exitMotion': 'fade',
+            'spring': 'snappy_card',
+            'directionalBlur': motion['directional_blur'],
+            'zPlane': 'foreground',
+            'sourceMacroId': bid,
+            'locked': False,
+        }
+        result['layers'].append(layer)
+        add_sfx(beat.get('sfx', 'pop_subtle'), start_t)
+
+    elif macro == 'data_chart':
+        bars = beat.get('bars') or beat.get('items') or []
+        title = str(beat.get('title') or beat.get('headline') or '').strip()
+        kicker = str(beat.get('kicker', '')).strip()
+        footnote = str(beat.get('footnote') or beat.get('subtitle') or '').strip()
+        w = round(min(78.0, float(beat.get('width', 70.0 if aspect == '9:16' else 46.0)) * size_scale), 2)
+        h = round(min(42.0, float(beat.get('height', 12.0 + min(5, len(bars)) * 5.6)) * size_scale), 2)
+        x, y = _choose_safe_card_slot(
+            aspect=aspect, width=w, height=h, start=start_t, end=end_t,
+            placement=beat.get('placement'),
+            face_box=face_box, caption_enabled=caption_enabled, caption_y=caption_y,
+            existing_boxes=occupied_boxes, explicit_x=explicit_x, explicit_y=explicit_y,
+            warnings=warnings, beat_id=bid,
+        )
+        occupied_boxes.append({'x': x, 'y': y, 'w': w, 'h': h, 'start': start_t, 'end': end_t})
+        layer = {
+            'id': _stable_id('lyr', f'{bid}|dataChart'),
+            'type': 'dataChart',
+            'name': f'رسم بياني · {(title or kicker or "مقارنة")[:34]}',
+            'kicker': kicker,
+            'title': title,
+            'footnote': footnote,
+            'bars': copy.deepcopy(bars[:5]),
+            'start': start_t,
+            'end': end_t,
+            'x': x,
+            'y': y,
+            'width': w,
+            'height': h,
+            'font': typo['display_font'],
+            'fontSize': round(float(beat.get('fontSize', 30.0)) * size_scale, 1),
+            'fontWeight': typo['emphasis_weight'],
+            'color': color,
+            'accentColor': accent,
+            'lineHeight': typo['line_height'],
+            'textAlign': 'right',
+            'dir': 'rtl',
+            'isolation': True,
+            'borderRadius': surface['border_radius'],
+            'glass': {
+                'enabled': True,
+                'blurPx': surface['glass_blur_px'],
+                'tint': surface['tint'],
+                'borderColor': surface['border_hairline'],
+                'borderWidth': 1.0,
+                'borderRadius': surface['border_radius'],
+            },
+            'shadow': surface['shadow'],
+            'motion': 'kinetic',
+            'enterDuration': enter_s,
+            'exitDuration': exit_s,
+            'exitMotion': 'fade',
+            'spring': 'snappy_card',
+            'directionalBlur': motion['directional_blur'],
+            'zPlane': 'foreground',
+            'sourceMacroId': bid,
+            'locked': False,
+        }
+        if _is_finite_num(beat.get('max_value', beat.get('maxValue'))):
+            layer['maxValue'] = float(beat.get('max_value', beat.get('maxValue')))
+        result['layers'].append(layer)
+        add_sfx(beat.get('sfx', 'tick_muted'), start_t)
+
     elif macro == 'pip_mode':
         pip_asset = beat.get('asset') or (target_clip['asset'] if target_clip else None)
         if pip_asset:
@@ -2032,6 +2367,9 @@ def compile_edit_spec(
 
     validated = tv2.validate_work_v2(work_candidate)
     validated['warnings'] = warnings
+    validated['craft_score'] = check.get('craft_score', 100)
+    validated['craft_grade'] = check.get('craft_grade', 'polished')
+    validated['slop_warnings'] = check.get('slop_warnings', [])
     validated['compile_ms'] = round((time.perf_counter() - t0) * 1000.0, 3)
     return validated
 

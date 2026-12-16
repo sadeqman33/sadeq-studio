@@ -1168,6 +1168,142 @@ function renderCardHtml(spec, scale, canvasW, lightTheme) {
     return { html, hasGlass: false, padPx };
   }
 
+  if (type === 'chatMessage') {
+    const msgs = Array.isArray(spec.messages) ? spec.messages.slice(0, 4) : [];
+    const header = spec.header || spec.title || '';
+    const subtitle = spec.subtitle || '';
+    const isLight = String(spec.theme || 'dark').toLowerCase() === 'light';
+    const cardBg = isLight
+      ? 'linear-gradient(160deg, rgba(247,244,238,0.96) 0%, rgba(238,233,224,0.96) 100%)'
+      : 'linear-gradient(160deg, rgba(19,21,27,0.92) 0%, rgba(13,14,19,0.95) 100%)';
+    const borderCol = isLight ? 'rgba(29,26,23,0.12)' : palette.borderColor;
+    const inkPrimary = isLight ? '#1B1917' : palette.white;
+    const inkMuted = isLight ? 'rgba(27,25,23,0.62)' : 'rgba(245,242,236,0.62)';
+    const themBg = isLight ? '#FFFFFF' : 'rgba(255,255,255,0.09)';
+    const themBorder = isLight ? 'rgba(29,26,23,0.08)' : 'rgba(255,255,255,0.12)';
+    const rad = Math.round(num(spec.borderRadius, 24) * scale);
+    const msgFontSize = Math.round(num(spec.fontSize, 27) * scale);
+
+    const bubblesHtml = msgs.map((m) => {
+      const sender = (typeof m === 'object' && m && m.sender === 'me') ? 'me' : 'them';
+      const txt = typeof m === 'string' ? m : (m.text || '');
+      const tLabel = (typeof m === 'object' && m && m.time) ? String(m.time) : '';
+      const status = (typeof m === 'object' && m && m.status) ? String(m.status) : (sender === 'me' ? 'read' : 'none');
+      const isMe = sender === 'me';
+      const align = isMe ? 'flex-start' : 'flex-end'; // In RTL: flex-start = right side (sender/me), flex-end = left side (them)
+      const bubbleBg = isMe ? palette.accent : themBg;
+      const bubbleInk = isMe ? '#141311' : inkPrimary;
+      const bubbleMetaInk = isMe ? 'rgba(20,19,17,0.68)' : inkMuted;
+      const tailRad = isMe
+        ? `${Math.round(20 * scale)}px ${Math.round(6 * scale)}px ${Math.round(20 * scale)}px ${Math.round(20 * scale)}px`
+        : `${Math.round(6 * scale)}px ${Math.round(20 * scale)}px ${Math.round(20 * scale)}px ${Math.round(20 * scale)}px`;
+      const checkSvg = (isMe && status !== 'none')
+        ? `<svg viewBox="0 0 18 12" width="${Math.round(16 * scale)}" height="${Math.round(11 * scale)}" style="display:inline-block;vertical-align:middle;"><path d="M1.5 6.5 L5.2 10 L11.5 2.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>${status === 'read' ? '<path d="M6.2 6.5 L9.8 10 L16.2 2.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>' : ''}</svg>`
+        : '';
+      return `
+        <div style="display:flex;justify-content:${align};width:100%;">
+          <div style="
+            max-width:86%;
+            padding:${Math.round(14 * scale)}px ${Math.round(18 * scale)}px;
+            border-radius:${tailRad};
+            background:${bubbleBg};
+            ${isMe ? '' : `border:${(1.1 * scale).toFixed(1)}px solid ${themBorder};`}
+            color:${bubbleInk};
+            font-family:${bodyFont};
+            font-size:${msgFontSize}px;
+            font-weight:${isMe ? 700 : 500};
+            line-height:1.42;
+            box-shadow:0 ${(6 * scale).toFixed(1)}px ${(18 * scale).toFixed(1)}px rgba(0,0,0,0.18);
+          ">
+            <div>${wrapBidiPlain(txt)}</div>
+            ${(tLabel || checkSvg) ? `
+              <div style="margin-top:${Math.round(5 * scale)}px;display:flex;align-items:center;justify-content:flex-end;gap:${Math.round(6 * scale)}px;font-size:${Math.round(16 * scale)}px;color:${bubbleMetaInk};font-variant-numeric:tabular-nums;">
+                ${tLabel ? `<bdi dir="ltr" class="bdi-ltr">${escapeHtml(tLabel)}</bdi>` : ''}
+                ${checkSvg}
+              </div>` : ''}
+          </div>
+        </div>`;
+    }).join('');
+
+    const html = `
+      <div class="sprite-box ${isLight ? '' : 'glass-surface'} card-chat-message" ${dirAttr} style="
+        width:${widthPx}px;
+        border-radius:${rad}px;
+        padding:${Math.round(22 * scale)}px ${Math.round(24 * scale)}px;
+        background:${cardBg};
+        border:${(1.4 * scale).toFixed(1)}px solid ${borderCol};
+        box-shadow:0 ${(20 * scale).toFixed(1)}px ${(48 * scale).toFixed(1)}px rgba(0,0,0,0.40), inset 0 1px 0 rgba(255,255,255,${isLight ? '0.6' : '0.16'});
+        isolation:isolate;
+      ">
+        ${header ? `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:${Math.round(10 * scale)}px;padding-bottom:${Math.round(14 * scale)}px;margin-bottom:${Math.round(16 * scale)}px;border-bottom:1px solid ${isLight ? 'rgba(27,25,23,0.10)' : 'rgba(255,255,255,0.12)'};">
+            <div style="display:flex;align-items:center;gap:${Math.round(10 * scale)}px;">
+              <span style="width:${Math.round(10 * scale)}px;height:${Math.round(10 * scale)}px;border-radius:999px;background:#22C55E;box-shadow:0 0 8px rgba(34,197,94,0.55);display:inline-block;"></span>
+              <span style="font-family:${titleFont};font-size:${Math.round(24 * scale)}px;font-weight:800;color:${inkPrimary};">${wrapBidiPlain(header)}</span>
+            </div>
+            ${subtitle ? `<span style="font-family:${bodyFont};font-size:${Math.round(18 * scale)}px;font-weight:600;color:${inkMuted};">${wrapBidiPlain(subtitle)}</span>` : ''}
+          </div>` : ''}
+        <div style="display:flex;flex-direction:column;gap:${Math.round(12 * scale)}px;">
+          ${bubblesHtml}
+        </div>
+      </div>`;
+    return { html, hasGlass: !isLight, padPx };
+  }
+
+  if (type === 'dataChart') {
+    const bars = Array.isArray(spec.bars) ? spec.bars.slice(0, 5) : [];
+    const kicker = spec.kicker || '';
+    const title = spec.title || spec.headline || '';
+    const footnote = spec.footnote || spec.subtitle || '';
+    const rad = Math.round(num(spec.borderRadius, 22) * scale);
+    const peakVal = Math.max(...bars.map((b) => Math.abs(num(b.value, 0))), 1);
+    const allPct = bars.length > 0 && bars.every((b) => String(b.unit || '').trim() === '%') && peakVal <= 100;
+    const maxVal = Math.max(0.001, num(spec.maxValue, allPct ? 100 : peakVal));
+    const trackH = Math.round(14 * scale);
+
+    const rowsHtml = bars.map((b) => {
+      const lbl = b.label || '';
+      const val = num(b.value, 0);
+      const disp = b.displayValue || `${val}${b.unit || ''}`;
+      const isHi = Boolean(b.highlight);
+      const pct = Math.max(6, Math.min(100, Math.round((Math.abs(val) / maxVal) * 100)));
+      const fillBg = isHi
+        ? `linear-gradient(270deg, ${palette.accent} 0%, ${palette.accent}CC 100%)`
+        : 'rgba(245,242,236,0.34)';
+      return `
+        <div style="display:flex;flex-direction:column;gap:${Math.round(7 * scale)}px;">
+          <div style="display:flex;align-items:baseline;justify-content:space-between;gap:${Math.round(12 * scale)}px;">
+            <span style="font-family:${bodyFont};font-size:${Math.round(23 * scale)}px;font-weight:${isHi ? 800 : 600};color:${isHi ? palette.white : 'rgba(245,242,236,0.82)'};">${wrapBidiPlain(lbl)}</span>
+            <bdi dir="ltr" class="bdi-ltr" style="font-family:${titleFont};font-size:${Math.round(24 * scale)}px;font-weight:800;font-variant-numeric:tabular-nums;color:${isHi ? palette.accent : 'rgba(245,242,236,0.78)'};">${escapeHtml(disp)}</bdi>
+          </div>
+          <div style="width:100%;height:${trackH}px;border-radius:999px;background:rgba(255,255,255,0.09);overflow:hidden;display:flex;justify-content:flex-start;">
+            <div style="width:${pct}%;height:100%;border-radius:999px;background:${fillBg};${isHi ? `box-shadow:0 0 ${Math.round(12 * scale)}px ${palette.accent}55;` : ''}"></div>
+          </div>
+        </div>`;
+    }).join('');
+
+    const html = `
+      <div class="sprite-box glass-surface card-data-chart" ${dirAttr} style="
+        width:${widthPx}px;
+        border-radius:${rad}px;
+        padding:${Math.round(24 * scale)}px ${Math.round(28 * scale)}px;
+        background:linear-gradient(160deg, rgba(19,20,26,0.92) 0%, rgba(12,13,18,0.95) 100%);
+        border:${(1.4 * scale).toFixed(1)}px solid ${palette.borderColor};
+        box-shadow:0 ${(20 * scale).toFixed(1)}px ${(48 * scale).toFixed(1)}px rgba(0,0,0,0.40), inset 0 1px 0 rgba(255,255,255,0.16);
+        color:${palette.white};
+        font-family:${titleFont};
+        isolation:isolate;
+      ">
+        ${kicker ? `<div style="font-size:${Math.round(19 * scale)}px;font-weight:700;color:${palette.accent};margin-bottom:${Math.round(6 * scale)}px;">${wrapBidiPlain(kicker)}</div>` : ''}
+        ${title ? `<div style="font-size:${Math.round(num(spec.fontSize, 32) * scale)}px;font-weight:800;line-height:1.32;color:${palette.white};margin-bottom:${Math.round(18 * scale)}px;">${wrapBidiPlain(title)}</div>` : ''}
+        <div style="display:flex;flex-direction:column;gap:${Math.round(14 * scale)}px;">
+          ${rowsHtml}
+        </div>
+        ${footnote ? `<div style="margin-top:${Math.round(16 * scale)}px;padding-top:${Math.round(10 * scale)}px;border-top:1px solid rgba(255,255,255,0.10);font-family:${bodyFont};font-size:${Math.round(18 * scale)}px;color:rgba(245,242,236,0.62);">${wrapBidiPlain(footnote)}</div>` : ''}
+      </div>`;
+    return { html, hasGlass: true, padPx };
+  }
+
   if (type === 'image' || type === 'icon') {
     const uri = imgPathToDataUri(spec.srcPath || spec.path);
     const sidePx = Math.round((num(spec.width, 28) / 100) * canvasW);

@@ -787,16 +787,117 @@ def compare_reference_vs_clone(
     return result
 
 
+def extract_adaptive_window(
+    video_path: str | Path,
+    *,
+    center_sec: float,
+    data_dir: str | Path,
+    window_sec: float = 2.0,
+    fps: float = 4.0,
+    label: str | None = None,
+) -> dict[str, Any]:
+    """Extract a focused high-FPS frame strip ONLY around a target second (adaptive inspection).
+
+    Keeps source media strictly read-only and saves the labeled strip PNG inside
+    `<data_dir>/.render-cache/motion-parity/window-<hash>/adaptive_window.png`.
+    """
+    src = Path(video_path).expanduser().resolve()
+    if not src.is_file():
+        raise FileNotFoundError(f"Video not found: {src}")
+    meta = _probe_video(src)
+    dur = max(0.2, float(meta["duration"]))
+    win = max(0.4, min(6.0, float(window_sec)))
+    eff_fps = max(1.0, min(8.0, float(fps)))
+    c_sec = max(0.0, min(dur, float(center_sec)))
+    t_start = max(0.0, c_sec - win / 2.0)
+    t_end = min(dur, max(t_start + 0.2, c_sec + win / 2.0))
+    span = max(0.1, t_end - t_start)
+    n_frames = max(3, min(12, int(round(span * eff_fps)) + 1))
+    timestamps = [
+        round(min(dur - 0.04, t_start + (i / max(1, n_frames - 1)) * span), 3)
+        for i in range(n_frames)
+    ]
+
+    ddir = Path(data_dir).expanduser().resolve()
+    digest = hashlib.sha256(f"{src}:{t_start:.3f}:{t_end:.3f}:{n_frames}".encode("utf-8")).hexdigest()[:12]
+    run_id = f"window-{digest}"
+    out_dir = ddir / ".render-cache" / "motion-parity" / run_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_png = out_dir / "adaptive_window.png"
+
+    if Image is not None:
+        tile_w, tile_h = 180, 320
+        pad = 8
+        hdr_h = 62
+        cols = min(6, n_frames)
+        rows = math.ceil(n_frames / cols)
+        cw = pad + cols * (tile_w + pad)
+        ch = hdr_h + pad + rows * (tile_h + pad)
+        canvas = Image.new("RGB", (cw, ch), (15, 17, 23))
+        draw = ImageDraw.Draw(canvas)
+        try:
+            f_hdr = ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", 20)
+            f_sub = ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", 13)
+        except Exception:
+            f_hdr = f_sub = ImageFont.load_default()
+        title = label or f"Adaptive Window · {src.stem}"
+        draw.rectangle([0, 0, cw, hdr_h - 4], fill=(22, 25, 34))
+        draw.text((14, 10), title, fill=(244, 246, 252), font=f_hdr)
+        draw.text((14, 36), f"Center {c_sec:.2f}s | Range {t_start:.2f}s-{t_end:.2f}s | {n_frames} frames @ {eff_fps:.1f}fps", fill=(168, 178, 198), font=f_sub)
+        for idx, ts in enumerate(timestamps):
+            r = idx // cols
+            c = idx % cols
+            x0 = pad + c * (tile_w + pad)
+            y0 = hdr_h + pad + r * (tile_h + pad)
+            frame = _extract_rgb_frame_pil(src, ts, tile_w, tile_h)
+            if frame is not None:
+                canvas.paste(frame, (x0, y0))
+            is_center = abs(ts - c_sec) <= (span / max(1, n_frames))
+            border_c = (248, 196, 86) if is_center else (46, 52, 68)
+            draw.rectangle([x0, y0, x0 + tile_w - 1, y0 + tile_h - 1], outline=border_c, width=2 if is_center else 1)
+            draw.rectangle([x0 + 4, y0 + 4, x0 + 70, y0 + 24], fill=(12, 14, 20))
+            draw.text((x0 + 9, y0 + 7), f"{ts:.2f}s", fill=(248, 196, 86) if is_center else (235, 240, 250), font=f_sub)
+        _atomic_save_png(canvas, out_png)
+
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "run_id": run_id,
+        "video": meta,
+        "center_sec": round(c_sec, 3),
+        "start_sec": round(t_start, 3),
+        "end_sec": round(t_end, 3),
+        "fps": eff_fps,
+        "frame_count": len(timestamps),
+        "timestamps": timestamps,
+        "strip_path": str(out_png) if out_png.is_file() else None,
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Sadeq Studio Closed-Loop Reference-vs-Clone Motion & Audio Parity Verifier")
     ap.add_argument("reference", help="Reference video path (read-only)")
-    ap.add_argument("clone", help="Rendered Sadeq Studio clone/export video path (read-only)")
+    ap.add_argument("clone", nargs="?", default=None, help="Rendered Sadeq Studio clone/export video path (read-only)")
     ap.add_argument("--data-dir", required=True, help="Sadeq Studio local data directory")
     ap.add_argument("--ref-id", default=None, help="Optional reference gateway ref_id")
     ap.add_argument("--fps", type=float, default=DEFAULT_SAMPLE_FPS, help="Motion curve sample fps (default 10)")
     ap.add_argument("--frames", type=int, default=8, help="Frames in 3-row visual diff sheet (4-12)")
+    ap.add_argument("--inspect-at", type=float, default=None, help="Extract focused adaptive frame window around this second on reference")
+    ap.add_argument("--window", type=float, default=2.0, help="Adaptive window span in seconds (default 2.0)")
     ap.add_argument("--json", action="store_true", help="Print full JSON report")
     args = ap.parse_args(argv)
+
+    if args.inspect_at is not None and not args.clone:
+        res = extract_adaptive_window(
+            args.reference,
+            center_sec=args.inspect_at,
+            data_dir=args.data_dir,
+            window_sec=args.window,
+            fps=min(8.0, max(1.0, args.fps if args.fps != DEFAULT_SAMPLE_FPS else 4.0)),
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    if not args.clone:
+        ap.error("clone video path is required unless --inspect-at is supplied")
 
     res = compare_reference_vs_clone(
         args.reference,

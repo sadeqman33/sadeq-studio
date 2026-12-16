@@ -84,6 +84,8 @@ CARD_LAYER_TYPES = {
     "paperQuote",
     "hairlineFrame",
     "deviceMockup",
+    "chatMessage",
+    "dataChart",
 }
 
 
@@ -850,7 +852,7 @@ def _collect_motion_sfx_events(
 
         spring_name = ov.get("spring")
         if spring_name is None:
-            if ltype in ("glassStat", "calloutFrame", "rtlChecklist", "lowerThird", "stackTag", "progressBar", "deviceMockup"):
+            if ltype in ("glassStat", "calloutFrame", "rtlChecklist", "lowerThird", "stackTag", "progressBar", "deviceMockup", "chatMessage", "dataChart"):
                 spring_name = "snappy_card"
             elif ltype in ("depthTitle", "glassArch", "paperQuote", "hairlineFrame"):
                 spring_name = "editorial_settle"
@@ -872,10 +874,10 @@ def _collect_motion_sfx_events(
         elif bank == "rubberPop":
             travel_enter = 72.0 * scale_ref
             enter_kind = "pop"
-        elif ltype in ("glassStat", "calloutFrame", "rtlChecklist", "paperQuote", "progressBar"):
+        elif ltype in ("glassStat", "calloutFrame", "rtlChecklist", "paperQuote", "progressBar", "chatMessage", "dataChart"):
             travel_enter = 46.0 * scale_ref
             travel_exit = travel_enter * 0.55
-            enter_kind = "pop" if ltype == "glassStat" else "slide"
+            enter_kind = "pop" if ltype in ("glassStat", "chatMessage") else "slide"
         elif ltype == "hairlineFrame":
             travel_enter = 44.0 * scale_ref
             travel_exit = travel_enter * 0.55
@@ -1178,7 +1180,7 @@ def _eval_overlay_transform(
 
     spring_name = layer.get("spring")
     if spring_name is None:
-        if ltype in ("glassStat", "calloutFrame", "rtlChecklist", "lowerThird", "stackTag", "progressBar", "deviceMockup"):
+        if ltype in ("glassStat", "calloutFrame", "rtlChecklist", "lowerThird", "stackTag", "progressBar", "deviceMockup", "chatMessage", "dataChart"):
             spring_name = "snappy_card"
         elif ltype in ("depthTitle", "glassArch", "paperQuote", "hairlineFrame"):
             spring_name = "editorial_settle"
@@ -1230,7 +1232,7 @@ def _eval_overlay_transform(
     elif bank == "blurIn":
         scale = 1.0 + 0.08 * (1.0 - enter_p)
         blur = max(0.0, (1.0 - enter_p) * 10.0 * scale_ref)
-    elif ltype in ("glassStat", "calloutFrame", "rtlChecklist", "paperQuote", "progressBar"):
+    elif ltype in ("glassStat", "calloutFrame", "rtlChecklist", "paperQuote", "progressBar", "chatMessage", "dataChart"):
         # Crisp upward editorial slide + micro-scale settle; fast exit slide
         travel_y = 46.0 * scale_ref
         dy = (1.0 - enter_p) * travel_y - exit_p * (travel_y * 0.55)

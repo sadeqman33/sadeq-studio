@@ -1,6 +1,6 @@
 {
-  "version": 7,
-  "studio_version": "0.22.0",
+  "version": 8,
+  "studio_version": "0.23.0",
   "implemented": {
     "analysis": "chronological sampled stills + full-audio local ASR + Silero VAD pause-safe chunking + commercial-safe Apache-2.0 CTC word alignment (wav2vec2-large-xlsr-53-arabic / wav2vec2-base-960h; MMS/CC-BY-NC blocked) + local prosody emphasis/pause extraction + Whisper hallucination & timing audit (audit_transcript) + rotation-aware visual anchors & face/chest safe zones",
     "memory": "per-project PROJECT.md/STYLE.md/LEARNINGS.md + typed JSON + user overrides + strict per-project brand palette precedence (zero cross-brand bleed); decoupled data_dir precedence (SADEQ_DATA_DIR -> runtime.json['data_dir'] -> runtime.json['runtime_root']/data -> ROOT/data)",
@@ -51,7 +51,8 @@
         "POST /api/reference-gateway/verify-parity",
         "GET /api/reference-gateway/history",
         "GET /ref-gateway/<ref_id>/<filename>",
-        "GET /motion-parity/<run_id>/parity_diff_sheet.png"
+        "GET /motion-parity/<run_id>/parity_diff_sheet.png",
+        "GET /motion-parity/<run_id>/adaptive_window.png"
       ],
       "mcp_tools": [
         "analyze_reference_link",
@@ -108,7 +109,7 @@
         "click-on-video (x%, y%) spatial target pins",
         "frame-accurate stepping & 6 Arabic categories (caption, card, audio, cut, color, general)",
         "auto-resolved active clip/source_t/caption/beat/layer/sfx context",
-        "structured Iraqi Arabic agent_brief + local approve & direct MP4 download"
+        "structured Iraqi Arabic agent_brief + automatic Review-to-LEARNINGS.md persistence + local approve & direct MP4 download"
       ],
       "mcp_tools": [
         "get_review_notes",
@@ -154,11 +155,13 @@
         "stack_tags",
         "paper_quote",
         "glass_arch",
+        "chat_message",
+        "data_chart",
         "pip_mode",
         "music",
         "voiceover"
       ],
-      "deterministic_compile": "<50ms pure Python, 4 conflict tokens enforced, locked:true layers preserved, surgical patch_beat, supports custom packs via data_dir"
+      "deterministic_compile": "<50ms pure Python, deterministic Anti-AI-Slop craft linter (craft_score 0..100 + craft_grade + slop_warnings), 4 conflict tokens enforced, locked:true layers preserved, surgical patch_beat, supports custom packs via data_dir"
     },
     "export_qa": {
       "module": "export_qa.py",
@@ -241,7 +244,9 @@
         "progressBar",
         "depthTitle",
         "glassArch",
-        "paperQuote"
+        "paperQuote",
+        "chatMessage",
+        "dataChart"
       ],
       "text_controls": [
         "font",

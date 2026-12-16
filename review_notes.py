@@ -156,6 +156,15 @@ def _layer_summary_text(layer: dict[str, Any]) -> str:
         val = layer.get('value', layer.get('toValue'))
         unit = str(layer.get('unit', '%')).strip()
         return f'{lbl} ({val}{unit})'.strip()[:100]
+    if layer.get('type') == 'chatMessage':
+        hdr = str(layer.get('header', '')).strip()
+        msgs = layer.get('messages') or []
+        first = str(msgs[0].get('text', '') if isinstance(msgs[0], dict) else msgs[0]).strip() if msgs else ''
+        return f'{hdr}: {first}'.strip(': ')[:100]
+    if layer.get('type') == 'dataChart':
+        title = str(layer.get('title', '')).strip()
+        bars = layer.get('bars') or []
+        return f'{title} ({len(bars)} أعمدة)'.strip()[:100]
     items = layer.get('items')
     if isinstance(items, list) and items:
         first = items[0]

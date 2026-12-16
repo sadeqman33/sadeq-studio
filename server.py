@@ -1501,8 +1501,8 @@ def compile_spec_request(d,host):
         if errors:
             elapsed_ms=round((time.perf_counter()-t0)*1000.0,3)
             if dry_run:
-                return {'ok':False,'work':None,'warnings':warnings,'errors':errors,'compiled_ms':elapsed_ms}
-            raise ApiError(errors[0]['message'],400,{'ok':False,'error':errors[0]['message'],'errors':errors,'warnings':warnings,'compiled_ms':elapsed_ms})
+                return {'ok':False,'work':None,'warnings':warnings,'errors':errors,'craft_score':check.get('craft_score',100),'craft_grade':check.get('craft_grade','polished'),'slop_warnings':check.get('slop_warnings',[]),'compiled_ms':elapsed_ms}
+            raise ApiError(errors[0]['message'],400,{'ok':False,'error':errors[0]['message'],'errors':errors,'warnings':warnings,'craft_score':check.get('craft_score',100),'craft_grade':check.get('craft_grade','polished'),'slop_warnings':check.get('slop_warnings',[]),'compiled_ms':elapsed_ms})
 
         has_wid=('work_id' in d) or ('work_id' in spec)
         if not dry_run:
@@ -1540,7 +1540,7 @@ def compile_spec_request(d,host):
 
         compiled_ms=round(float(compiled.get('compile_ms',round((time.perf_counter()-t0)*1000.0,3))),3)
         if dry_run:
-            return {'ok':True,'work':compiled,'warnings':compiled.get('warnings',[]),'errors':[],'compiled_ms':compiled_ms,'dry_run':True}
+            return {'ok':True,'work':compiled,'warnings':compiled.get('warnings',[]),'errors':[],'craft_score':compiled.get('craft_score',100),'craft_grade':compiled.get('craft_grade','polished'),'slop_warnings':compiled.get('slop_warnings',[]),'compiled_ms':compiled_ms,'dry_run':True}
 
         output=rs.settings({**p,'renderer':renderer},d.get('export_settings',p.get('export_settings',{})))
         updates={
@@ -1821,12 +1821,23 @@ def review_resolve_request(pid,wid,d):
     resolution=d.get('resolution','')
     reopen=bool(d.get('reopen',False))
     status=d.get('status')
+    save_to_learnings=bool(d.get('save_to_learnings',True)) and not reopen and status!='open'
     with LOCK:
         p=project(pid)
         work_dict,_=_load_work_for_review(p,wid)
         review_data=rn.resolve_notes(DATA,pid,wid,note_ids,resolution=resolution,reopen=reopen,status=status)
+        learnings_recorded=[]
+        if save_to_learnings:
+            target_set=set([note_ids] if isinstance(note_ids,str) else (note_ids or []))
+            resolved_batch=[n for n in review_data.get('notes',[]) if n.get('id') in target_set and n.get('status')=='resolved']
+            if resolved_batch:
+                rec=pm.record_review_learning(p,resolved_batch,resolution=resolution)
+                learnings_recorded=rec.get('recorded',[])
+                if learnings_recorded:
+                    save(p)
         brief=rn.build_agent_brief(p,work_dict,review_data)
-    return {'ok':True,'review':review_data,'agent_brief':brief}
+        mem_rev=pm.memory(p)['revision']
+    return {'ok':True,'review':review_data,'agent_brief':brief,'learnings_recorded':learnings_recorded,'memory_revision':mem_rev}
 
 def review_delete_request(pid,wid,d):
     if not isinstance(d,dict) or not d.get('note_id'): raise ApiError('حدد note_id للحذف')
@@ -2489,11 +2500,11 @@ class H(BaseHTTPRequestHandler):
                 if not target.is_file(): return self.send_json({'error':'الملف مو موجود'},404)
                 return self.file(target)
             if parts and parts[0]=='motion-parity':
-                if len(parts)!=3 or parts[2]!='parity_diff_sheet.png': raise ApiError('مسار غير مسموح',403)
+                if len(parts)!=3 or parts[2] not in ('parity_diff_sheet.png','adaptive_window.png'): raise ApiError('مسار غير مسموح',403)
                 run_id_req=parts[1]
                 if not _SAFE_REF_GATEWAY_ID_RE.fullmatch(run_id_req): raise ApiError('معرّف الفحص غير صالح',400)
                 base=(DATA/'.render-cache'/'motion-parity').resolve()
-                target=(base/run_id_req/'parity_diff_sheet.png').resolve()
+                target=(base/run_id_req/parts[2]).resolve()
                 if not target.is_relative_to(base): raise ApiError('مسار غير مسموح',403)
                 if not target.is_file(): return self.send_json({'error':'الملف مو موجود'},404)
                 return self.file(target)

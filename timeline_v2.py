@@ -82,6 +82,8 @@ STRUCTURED_LAYER_TYPES = (
     'paperQuote',
     'hairlineFrame',
     'deviceMockup',
+    'chatMessage',
+    'dataChart',
 )
 
 ALL_LAYER_TYPES = LEGACY_LAYER_TYPES + STRUCTURED_LAYER_TYPES
@@ -884,6 +886,8 @@ def _validate_layers(
         'cornerTicks', 'lineWidth', 'borderWidth',
         'device', 'deviceType', 'imagePath', 'tiltX', 'tiltY', 'rotateX', 'rotateY',
         'perspective', 'theme', 'sheen', 'glare', 'metric',
+        # v0.23.0 chatMessage & dataChart keys
+        'header', 'bidiHeader', 'messages', 'bars', 'maxValue', 'footnote', 'bidiFootnote',
     }
 
     for idx, l in enumerate(raw_layers):
@@ -1412,6 +1416,101 @@ def _validate_layers(
                 'kicker': kicker,
                 'bidiKicker': wrap_bidi_rtl(kicker),
                 'paperTone': _check_color(col, l.get('paperTone'), 'layers.paperTone', '#F4EFE6', item_id=lid, index=idx),
+            })
+
+        elif kind == 'chatMessage':
+            raw_msgs = l.get('messages')
+            if not isinstance(raw_msgs, list) or not raw_msgs:
+                col.err('layers.messages', 'chatMessage requires non-empty messages list (1..4)', item_id=lid, index=idx)
+                norm_msgs = []
+            else:
+                norm_msgs = []
+                for mi, m in enumerate(raw_msgs[:4]):
+                    if isinstance(m, str):
+                        txt = m.strip()[:220]
+                        if txt:
+                            norm_msgs.append({'sender': 'them' if mi % 2 == 0 else 'me', 'text': txt, 'bidiText': wrap_bidi_rtl(txt), 'time': '', 'status': 'read' if mi % 2 else 'none'})
+                    elif isinstance(m, dict):
+                        txt = str(m.get('text', '')).strip()[:220]
+                        if not txt:
+                            col.err('layers.messages', 'chatMessage item requires non-empty text', item_id=lid, index=mi)
+                            continue
+                        sender = str(m.get('sender', 'them')).strip().lower()
+                        if sender not in ('them', 'me'):
+                            sender = 'them'
+                        status = str(m.get('status', 'read' if sender == 'me' else 'none')).strip().lower()
+                        if status not in ('read', 'sent', 'none'):
+                            status = 'none'
+                        norm_msgs.append({
+                            'sender': sender,
+                            'text': txt,
+                            'bidiText': wrap_bidi_rtl(txt),
+                            'time': str(m.get('time', '')).strip()[:20],
+                            'status': status,
+                        })
+                    else:
+                        col.err('layers.messages', 'chatMessage item must be object or string', item_id=lid, index=mi)
+            header = str(l.get('header', l.get('title', ''))).strip()[:60]
+            subtitle = str(l.get('subtitle', '')).strip()[:60]
+            theme = str(l.get('theme', 'dark')).strip().lower()
+            if theme not in ('dark', 'light'):
+                theme = 'dark'
+            row.update({
+                'header': header,
+                'bidiHeader': wrap_bidi_rtl(header),
+                'subtitle': subtitle,
+                'bidiSubtitle': wrap_bidi_rtl(subtitle),
+                'theme': theme,
+                'messages': norm_msgs,
+            })
+
+        elif kind == 'dataChart':
+            raw_bars = l.get('bars') if 'bars' in l else l.get('items')
+            if not isinstance(raw_bars, list) or len(raw_bars) < 2:
+                col.err('layers.bars', 'dataChart requires bars list with 2..5 items', item_id=lid, index=idx)
+                norm_bars = []
+            else:
+                norm_bars = []
+                for bi, b in enumerate(raw_bars[:5]):
+                    if not isinstance(b, dict):
+                        col.err('layers.bars', 'dataChart bar must be an object with label and value', item_id=lid, index=bi)
+                        continue
+                    lbl = str(b.get('label', b.get('text', ''))).strip()[:60]
+                    val = _check_num(col, b.get('value', 0.0), -1e9, 1e9, 'layers.bars.value', item_id=lid, index=bi, default=0.0)
+                    unit = str(b.get('unit', '')).strip()[:16]
+                    disp = str(b.get('displayValue', '')).strip()[:32]
+                    if not disp:
+                        disp = f'{val:g}{unit}'
+                    norm_bars.append({
+                        'label': lbl,
+                        'bidiLabel': wrap_bidi_rtl(lbl),
+                        'value': round(float(val), 4),
+                        'unit': unit,
+                        'displayValue': disp,
+                        'highlight': bool(b.get('highlight', False)),
+                    })
+                if norm_bars and not any(b['highlight'] for b in norm_bars):
+                    peak_idx = max(range(len(norm_bars)), key=lambda i: abs(norm_bars[i]['value']))
+                    norm_bars[peak_idx]['highlight'] = True
+            kicker = str(l.get('kicker', '')).strip()[:60]
+            title = str(l.get('title', l.get('headline', ''))).strip()[:120]
+            footnote = str(l.get('footnote', l.get('subtitle', ''))).strip()[:120]
+            max_val = l.get('maxValue')
+            if max_val is not None:
+                max_val = round(_check_num(col, max_val, 0.001, 1e9, 'layers.maxValue', item_id=lid, index=idx, default=100.0), 4)
+            else:
+                peak_v = max([abs(b['value']) for b in norm_bars] or [1.0])
+                all_pct = bool(norm_bars) and all(b['unit'] == '%' for b in norm_bars) and peak_v <= 100.0
+                max_val = 100.0 if all_pct else round(peak_v, 4)
+            row.update({
+                'kicker': kicker,
+                'bidiKicker': wrap_bidi_rtl(kicker),
+                'title': title,
+                'bidiTitle': wrap_bidi_rtl(title),
+                'footnote': footnote,
+                'bidiFootnote': wrap_bidi_rtl(footnote),
+                'maxValue': max_val,
+                'bars': norm_bars,
             })
 
         out.append(row)

@@ -696,6 +696,11 @@ TOOLS: list[dict[str, Any]] = [
                     'default': False,
                     'description': 'Set true to re-open previously resolved notes instead of marking resolved.',
                 },
+                'save_to_learnings': {
+                    'type': 'boolean',
+                    'default': True,
+                    'description': 'Automatically append resolved note preferences into project LEARNINGS.md memory so future videos remember what the user liked/fixed (default true when resolving).',
+                },
             },
             'additionalProperties': False,
         },
@@ -1897,6 +1902,7 @@ class SadeqStudioMCPServer:
             'resolution': resolution,
             'reopen': reopen,
             'status': target_status,
+            'save_to_learnings': bool(args.get('save_to_learnings', True)) and not reopen,
         }
 
         res = self.client.post(f'/api/review/{pid}/{wid}/resolve', payload)

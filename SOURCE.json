@@ -1,6 +1,6 @@
 {
   "name": "Sadeq Studio",
-  "version": "0.22.0",
+  "version": "0.23.0",
   "author": "Sadeq Ammar",
   "scope": "Standalone local app and project-aware agent workflow",
   "application_origin": "Original standalone implementation developed for Sadeq",
@@ -54,7 +54,7 @@
   },
   "motion_parity": {
     "origin": "Original Sadeq Studio Closed-Loop Motion, Easing & Audio/SFX Parity Engine (motion_parity.py + skills/motion-reconstruct/)",
-    "notes": "Zero-Bun pure-Python + FFmpeg + Pillow (+ optional NumPy) closed-loop Reference-vs-Clone verification system conceptually inspired by frame-by-frame animation parity methodologies, built 100% natively for video editing. Extracts 10 fps temporal motion curves, easing/spring burst profiles, 100 ms audio/SFX RMS + onset envelopes, sub-frame cross-correlation timing lag (ms), luminance-arc parity, blurred structural similarity, pinpointed Arabic drift fixes, and a 3-row REF | CLONE | DIFF heatmap PNG under <data_dir>/.render-cache/ (source media strictly read-only)."
+    "notes": "Zero-Bun pure-Python + FFmpeg + Pillow (+ optional NumPy) closed-loop Reference-vs-Clone verification system conceptually inspired by frame-by-frame animation parity methodologies, built 100% natively for video editing. Extracts 10 fps temporal motion curves, easing/spring burst profiles, 100 ms audio/SFX RMS + onset envelopes, sub-frame cross-correlation timing lag (ms), luminance-arc parity, blurred structural similarity, pinpointed Arabic drift fixes, 3-row REF | CLONE | DIFF heatmap PNG, and focused adaptive high-FPS inspection strips (extract_adaptive_window) under <data_dir>/.render-cache/ (source media strictly read-only)."
   },
   "hybrid_renderer": {
     "origin": "Original Sadeq Studio Split-Plane Hybrid Compositor (hybrid_renderer.py, sprite_baker.cjs, motion_math.py, procedural_assets.py)",
@@ -84,8 +84,8 @@
     "notes": "Read-only FFmpeg scdet cut-cadence, RGB24/Pillow color mood/palette, motion energy, and labeled contact-sheet extraction from local reference clips, project assets, or public unauthenticated URLs. Respects active project brand memory by default."
   },
   "review_loop": {
-    "origin": "Original Timestamped Review Page and revision storage (review.html, review.css, review.js, review_notes.py)",
-    "notes": "Serves /review/<project_id>/<work_id> with export version switching, synchronized side-by-side Before/After comparison, click-on-video (x%, y%) spatial pins, frame stepping, auto-resolved clip/caption/beat context, structured Iraqi Arabic agent brief, and local approval/download."
+    "origin": "Original Timestamped Review Page, Review-to-LEARNINGS Auto-Memory and revision storage (review.html, review.css, review.js, review_notes.py, project_memory.py)",
+    "notes": "Serves /review/<project_id>/<work_id> with export version switching, synchronized side-by-side Before/After comparison, click-on-video (x%, y%) spatial pins, frame stepping, auto-resolved clip/caption/beat context, structured Iraqi Arabic agent brief, automatic deduplicated recording of resolved feedback into LEARNINGS.md (save_to_learnings=true default), and local approval/download."
   },
   "export_qa": {
     "origin": "Original Automated Export QA and Whisper Hallucination Auditor (export_qa.py)",
