@@ -28,14 +28,15 @@ FILES=[
     'sync_local_skills.py','timeline_v2.py','vision_cutout.py','vision_cutout.swift',
     'env_loader.py','elevenlabs_client.mjs','elevenlabs_bridge.py',
     'elevenlabs_mcp_config.example.json',
-    # v0.22.0 modules: Fast Reference Link Reverse-Engineering Gateway,
-    # native Apple Vision Arabic+English OCR, local Audio Forensics & Closed-Loop Motion Parity
+    # v0.22.0-v0.24.0 modules: Fast Reference Link Gateway, Apple Vision OCR,
+    # Audio Forensics, Closed-Loop Motion Parity, Global Video Hub & Voice Review
     'vision_ocr.swift','vision_ocr.py','audio_forensics.py','reference_gateway.py',
-    'motion_parity.py',
+    'motion_parity.py','video_hub.py','hub.html','hub.css','hub.js',
 ]
 REQUIRED_PACKAGED_PATHS=(
     'vision_ocr.swift','vision_ocr.py','audio_forensics.py','reference_gateway.py',
     'motion_parity.py','test_motion_parity.py','test_v23_upgrades.py',
+    'video_hub.py','hub.html','hub.css','hub.js','test_video_hub.py',
     'test_reference_forensics.py','test_reference_gateway.py',
     'env_loader.py','elevenlabs_client.mjs','elevenlabs_bridge.py',
     'elevenlabs_mcp_config.example.json','test_elevenlabs.py',

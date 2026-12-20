@@ -34,6 +34,7 @@ import export_qa as eqa
 import reference_gateway as rg
 import vision_ocr as vocr
 import motion_parity as mp_parity
+import video_hub as vh
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, unquote, parse_qs, quote
@@ -1201,6 +1202,7 @@ def _export(pid,j,renderer=None,export_settings=None):
             exp_rec['qa']=qa_summary
         with LOCK:
             latest=project(pid); latest['exports'].append(exp_rec); save(latest)
+            if wid: rn.mark_export_ready_for_review(DATA,pid,wid,version)
         j['completion_message']=f'الفيديو جاهز بالمحرك السريع {w}×{h} · {output["fps"]} فريم، والمسودة قابلة للتعديل ✅'
         return
     if active_renderer in ['hyperframes','remotion']:
@@ -1218,6 +1220,7 @@ def _export(pid,j,renderer=None,export_settings=None):
             j['review_url']=exp_rec['review_url']
         with LOCK:
             latest=project(pid); latest['exports'].append(exp_rec); save(latest)
+            if wid: rn.mark_export_ready_for_review(DATA,pid,wid,version)
         j['completion_message']=f'الفيديو جاهز {w}×{h} · {output["fps"]} فريم، والمسودة قابلة للتعديل ✅'
         return
     if any(c.get('text') and motion_mode(c,p)=='plain' for c in tl):
@@ -1258,6 +1261,7 @@ def _export(pid,j,renderer=None,export_settings=None):
         j['review_url']=exp_rec['review_url']
     with LOCK:
         latest=project(pid); latest['exports'].append(exp_rec); save(latest)
+        if wid: rn.mark_export_ready_for_review(DATA,pid,wid,version)
 
 
 def review_context(p,j):
@@ -1858,6 +1862,96 @@ def review_approve_request(pid,wid,d):
         review_data=rn.set_approval(DATA,pid,wid,approved=approved,export_version=export_version)
         brief=rn.build_agent_brief(p,work_dict,review_data)
     return {'ok':True,'review':review_data,'agent_brief':brief}
+
+def review_status_request(pid,wid,d):
+    if not isinstance(d,dict): raise ApiError('طلب تحديث حالة الفيديو غير صالح')
+    wf=d.get('workflow_status',d.get('status'))
+    source_chat=d.get('source_chat')
+    clear_sc=bool(d.get('clear_source_chat',False))
+    if wf is None and source_chat is None and not clear_sc:
+        raise ApiError('حدد workflow_status أو source_chat للتحديث')
+    with LOCK:
+        p=project(pid)
+        work_dict,_=_load_work_for_review(p,wid)
+        review_data=rn.set_workflow_status(DATA,pid,wid,workflow_status=wf,source_chat=source_chat,clear_source_chat=clear_sc)
+        brief=rn.build_agent_brief(p,work_dict,review_data)
+    return {'ok':True,'project_id':pid,'work_id':wid,'review':review_data,'agent_brief':brief}
+
+def review_queue_send_request(pid,wid,d):
+    if not isinstance(d,dict): d={}
+    note_ids=d.get('note_ids')
+    with LOCK:
+        p=project(pid)
+        work_dict,_=_load_work_for_review(p,wid)
+        review_data=rn.mark_pending_send(DATA,pid,wid,note_ids=note_ids)
+        brief=rn.build_agent_brief(p,work_dict,review_data)
+    return {'ok':True,'project_id':pid,'work_id':wid,'review':review_data,'agent_brief':brief,'source_chat':review_data.get('source_chat')}
+
+def review_voice_notes_request(pid,wid,d):
+    if not isinstance(d,dict): raise ApiError('طلب الملاحظات الصوتية غير صالح')
+    audio_b64=d.get('audio_b64') or d.get('audio') or d.get('data_url') or ''
+    mime_type=str(d.get('mime_type') or 'audio/webm')
+    timeline_events=d.get('timeline_events') if isinstance(d.get('timeline_events'),list) else []
+    fallback_t=float(d.get('current_t',0.0) or 0.0)
+    auto_add=bool(d.get('auto_add',False))
+    export_version=d.get('export_version')
+    with LOCK:
+        p=project(pid)
+        work_dict,_=_load_work_for_review(p,wid)
+        w_exports=[e for e in (p.get('exports') or []) if isinstance(e,dict) and (not e.get('work_id') or e.get('work_id')==wid)]
+    max_t=None
+    if w_exports:
+        try: max_t=float(w_exports[-1].get('duration') or 0.0) or None
+        except (TypeError,ValueError): max_t=None
+    try:
+        res=vh.transcribe_voice_review(
+            audio_b64,
+            mime_type=mime_type,
+            timeline_events=timeline_events,
+            data_dir=DATA,
+            root_dir=ROOT,
+            fallback_t=fallback_t,
+            max_video_t=max_t,
+        )
+    except RuntimeError as re_err:
+        raise ApiError(str(re_err),503)
+    added_notes=[]
+    with LOCK:
+        p=project(pid)
+        work_dict,_=_load_work_for_review(p,wid)
+        if auto_add and res.get('draft_notes'):
+            for dn in res['draft_notes']:
+                note=rn.add_note(
+                    DATA,pid,wid,work_dict,
+                    t=dn['t'],
+                    text=dn['text'],
+                    category=dn.get('category','general'),
+                    export_version=export_version,
+                )
+                added_notes.append(note)
+        review_data=rn.load_review(DATA,pid,wid)
+        brief=rn.build_agent_brief(p,work_dict,review_data)
+    return {'ok':True,**res,'added_notes':added_notes,'review':review_data,'agent_brief':brief}
+
+def hub_snapshot_request(q):
+    status_filter=str(q.get('status',[''])[0]).strip() or None
+    project_filter=str(q.get('project',[''])[0]).strip() or None
+    query=str(q.get('q',[''])[0]).strip() or None
+    projects_list=[]
+    for f in sorted(DATA.glob('*/project.json')):
+        try:
+            pid=f.parent.name
+            if re.fullmatch(r'[a-f0-9]{12}',pid):
+                projects_list.append(project(pid))
+        except Exception:
+            continue
+    return vh.build_hub_snapshot(
+        DATA,
+        projects_list,
+        status_filter=status_filter,
+        project_filter=project_filter,
+        query=query,
+    )
 
 def extract_style_request(d):
     if not isinstance(d,dict): raise ApiError('طلب استخراج الستايل غير صالح')
@@ -2542,7 +2636,17 @@ class H(BaseHTTPRequestHandler):
             if len(parts)==3 and parts[:2]==['motion-bank','previews'] and re.fullmatch(r'(0[1-9]|[1-9][0-9]|100)\.mp4',parts[2]):return self.file(ROOT/'motion-bank/previews'/parts[2])
             if len(parts)==3 and parts[:2]==['motion-bank','posters'] and re.fullmatch(r'(0[1-9]|[1-9][0-9]|100)\.jpg',parts[2]):return self.file(ROOT/'motion-bank/posters'/parts[2])
             if path=='/api/projects': return self.send_json([{'id':p['id'],'name':p['name'],'source':p['source'],'analysis_at':p['analysis_at']} for f in DATA.glob('*/project.json') for p in [read(f)]])
-            if path=='/api/health': return self.send_json({'studio_version':json.loads((ROOT/'plugin.json').read_text())['version'],'motion_bank':{'catalog':len(mb.catalog()),'native_layers':len(mb.SUPPORTED)},'codex':bool(CODEX),'ffmpeg':bool(FFMPEG),'font':FONT.exists(),'hybrid':hybrid_ready(),'hyperframes':hf.ready(),'remotion':rm.ready(),'cutout':co.ready(),'vision_cutout':vc.is_available(),'vision_ocr':bool(vocr.is_available()),'reference_gateway':True,'motion_parity':True,'elevenlabs':el.status(check_sdk=False)['configured'],'style_packs':len(sp.list_style_packs(data_dir=DATA)),'builtin_style_packs':len(sp.STYLE_PACK_IDS),'review_page':True,'export_qa':True,'style_extractor':True,'fonts':len(typo.discover_fonts()),'transcription':Path(os.environ.get('SADEQ_ASR_PYTHON',str(ROOT/'.venv-asr/bin/python'))).exists()})
+            if path=='/api/hub': return self.send_json(hub_snapshot_request(q))
+            if len(parts)==4 and parts[0]=='hub-thumb' and parts[3].endswith('.jpg'):
+                p=project(parts[1]); wid_t=parts[2]; ver_t=parts[3][:-4]
+                if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',wid_t) or not re.fullmatch(r'[A-Za-z0-9_-]{1,40}',ver_t):
+                    raise ApiError('معرّف صورة غير صالح',400)
+                exp=next((e for e in reversed(p.get('exports') or []) if e.get('version')==ver_t and (not e.get('work_id') or e.get('work_id')==wid_t)),None)
+                if not exp or not exp.get('path'): return self.send_json({'error':'التصدير غير موجود'},404)
+                thumb=vh.ensure_hub_thumbnail(exp['path'],DATA,p['id'],wid_t,ver_t,duration=exp.get('duration'))
+                if not thumb or not thumb.is_file(): return self.send_json({'error':'تعذر إنشاء الصورة المصغّرة'},404)
+                return self.file(thumb)
+            if path=='/api/health': return self.send_json({'studio_version':json.loads((ROOT/'plugin.json').read_text())['version'],'motion_bank':{'catalog':len(mb.catalog()),'native_layers':len(mb.SUPPORTED)},'codex':bool(CODEX),'ffmpeg':bool(FFMPEG),'font':FONT.exists(),'hybrid':hybrid_ready(),'hyperframes':hf.ready(),'remotion':rm.ready(),'cutout':co.ready(),'vision_cutout':vc.is_available(),'vision_ocr':bool(vocr.is_available()),'reference_gateway':True,'motion_parity':True,'video_hub':True,'voice_review':True,'elevenlabs':el.status(check_sdk=False)['configured'],'style_packs':len(sp.list_style_packs(data_dir=DATA)),'builtin_style_packs':len(sp.STYLE_PACK_IDS),'review_page':True,'export_qa':True,'style_extractor':True,'fonts':len(typo.discover_fonts()),'transcription':Path(os.environ.get('SADEQ_ASR_PYTHON',str(ROOT/'.venv-asr/bin/python'))).exists()})
             if len(parts)==4 and parts[:2]==['api','timeline-media']:
                 p=project(parts[2]);q=parse_qs(urlparse(self.path).query);kind=q.get('kind',['video'])[0]
                 if kind not in ['video','voice']:raise ValueError('نوع معاينة غير صالح')
@@ -2606,9 +2710,11 @@ class H(BaseHTTPRequestHandler):
                 return self.file(Path(ev['image']))
             if path=='/font.ttf': return self.file(FONT)
             if path=='/font-alexandria.ttf': return self.file(typo.FONTS['Alexandria'])
+            if path in ('/hub','/hub/'):
+                return self.file(ROOT/'hub.html')
             if path in ('/review','/review/') or (len(parts)==3 and parts[0]=='review' and re.fullmatch(r'[A-Za-z0-9_-]{1,64}',parts[1]) and re.fullmatch(r'[A-Za-z0-9_-]{1,64}',parts[2])):
                 return self.file(ROOT/'review.html')
-            if path in ['/','/index.html','/app.js','/style.css','/logo.png','/motion.js','/motion.css','/layers.js','/layers_ui.js','/layer_geometry.js','/editor_history.js','/timeline_tools.js','/captions_ui.js','/timeline_geometry.js','/timeline_ui.js','/bank_motion.js','/motion_bank_ui.js','/motion_bank.css','/studio_ui.js','/studio_ui.css','/review.html','/review.js','/review.css']: return self.file(ROOT/('index.html' if path=='/' else path[1:]))
+            if path in ['/','/index.html','/app.js','/style.css','/logo.png','/motion.js','/motion.css','/layers.js','/layers_ui.js','/layer_geometry.js','/editor_history.js','/timeline_tools.js','/captions_ui.js','/timeline_geometry.js','/timeline_ui.js','/bank_motion.js','/motion_bank_ui.js','/motion_bank.css','/studio_ui.js','/studio_ui.css','/review.html','/review.js','/review.css','/hub.html','/hub.js','/hub.css']: return self.file(ROOT/('index.html' if path=='/' else path[1:]))
             return self.send_json({'error':'غير موجود'},404)
         except ApiError as e: self.send_json(e.payload,e.status)
         except Exception as e: self.send_json({'error':str(e)},400)
@@ -2633,7 +2739,9 @@ class H(BaseHTTPRequestHandler):
             if not host: return self.send_json({'error':'origin'},403)
             if 'application/json' not in self.headers.get('Content-Type',''): return self.send_json({'error':'JSON required'},415)
             size=int(self.headers.get('Content-Length',0)); path=unquote(urlparse(self.path).path); parts=path.strip('/').split('/')
-            if size<0 or size>(max(vo.MAX_BYTES,ly.MAX_BYTES)*4//3+65536 if path in ['/api/voiceover-import','/api/layer-import'] else 1024*1024): raise ValueError('الطلب كبير')
+            is_voice_review=(len(parts)==5 and parts[:2]==['api','review'] and parts[4]=='voice-notes')
+            max_body=(vh.MAX_VOICE_AUDIO_BYTES*4//3+131072) if is_voice_review else (max(vo.MAX_BYTES,ly.MAX_BYTES)*4//3+65536 if path in ['/api/voiceover-import','/api/layer-import'] else 1024*1024)
+            if size<0 or size>max_body: raise ValueError('الطلب كبير')
             d=json.loads(self.rfile.read(size))
             if len(parts)==5 and parts[:2]==['api','review']:
                 rpid,rwid,raction=parts[2],parts[3],parts[4]
@@ -2641,6 +2749,9 @@ class H(BaseHTTPRequestHandler):
                 if raction=='resolve': return self.send_json(review_resolve_request(rpid,rwid,d))
                 if raction=='delete': return self.send_json(review_delete_request(rpid,rwid,d))
                 if raction=='approve': return self.send_json(review_approve_request(rpid,rwid,d))
+                if raction=='status': return self.send_json(review_status_request(rpid,rwid,d))
+                if raction=='voice-notes': return self.send_json(review_voice_notes_request(rpid,rwid,d))
+                if raction=='queue-send': return self.send_json(review_queue_send_request(rpid,rwid,d))
                 return self.send_json({'error':'غير موجود'},404)
             if path=='/api/extract-style':
                 return self.send_json(extract_style_request(d))

@@ -270,7 +270,7 @@ class MotionParityHttpAndMcpTests(unittest.TestCase):
         mcp = mcp_server.SadeqStudioMCPServer(base_url=self.base_url, data_dir=server.DATA)
         list_resp = mcp.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
         tool_names = [t["name"] for t in list_resp["result"]["tools"]]
-        self.assertEqual(len(tool_names), 24)
+        self.assertEqual(len(tool_names), 26)
         self.assertIn("verify_reference_parity", tool_names)
 
         call_resp = mcp.handle_message({

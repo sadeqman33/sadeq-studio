@@ -1,6 +1,6 @@
 # Sadeq Studio · صادق ستوديو
 
-**By Sadeq Ammar (`sadeqman33`) · v0.23.0**
+**By Sadeq Ammar (`sadeqman33`) · v0.24.0**
 
 A standalone, local-first, project-aware AI video production studio and Arabic/English RTL timeline editor for macOS (Apple Silicon optimized).
 
@@ -98,10 +98,11 @@ Modules: `hybrid_renderer.py`, `sprite_baker.cjs`, `procedural_assets.py`, `remo
 - **Hyperframes (`hyperframes`):** 1080p/4K GSAP/Playwright renderer (`hyperframes@0.8.143`).
 - **Basic (`basic`):** Fast 720p/30 FFmpeg cut renderer.
 
-### 6. Timestamped Review Page, Automated Export QA & Speech Alignment
-Modules: `review.html`, `review.js`, `review_notes.py`, `export_qa.py`, `speech_worker.py`, `prosody_align.py`, `speech_edit.py`
+### 6. Global Video Hub (`/hub`), Live Voice Review, Export QA & Speech Alignment
+Modules: `video_hub.py`, `hub.html`, `hub.css`, `hub.js`, `review.html`, `review.js`, `review_notes.py`, `export_qa.py`, `speech_worker.py`, `prosody_align.py`, `speech_edit.py`
 
-- **Timestamped Review Page (`/review/<project>/<work>`) & Automatic Review-to-`LEARNINGS.md` Memory:** Version switcher, synchronized side-by-side Before/After player, click-on-video `(x%, y%)` spatial pins across 6 Arabic categories, frame-accurate stepping, auto-resolved clip/source_t/caption/beat context, structured Iraqi Arabic `agent_brief`, **automatic deduplicated persistence of resolved feedback into `LEARNINGS.md`** (`save_to_learnings=true` default so future videos remember your exact visual/audio preferences without repeating them), and local approval + direct MP4 download.
+- **Global Video Hub (`/hub`):** Unified dashboard aggregating every independent video work across **all local projects** so videos never get lost across chat threads — featuring a per-project channel sidebar, workflow status filters (`needs_review` auto-triggered after every export, `in_progress`, `pending_send`, `ready`, `complete`), lazy cached export thumbnails (`/hub-thumb/...`), version badges, open notes counts, and one-click `Review`, `Timeline`, `Open Chat ↗`, and `Mark Complete` actions.
+- **Live Voice-to-Timestamped-Notes Review & `/review/<project>/<work>`:** Record spoken Arabic/Iraqi or English feedback while watching, pausing, or scrubbing the video (`POST /api/review/<pid>/<wid>/voice-notes`); Sadeq Studio transcribes strictly locally via offline **MLX Whisper (`.venv-asr`)**, maps each spoken sentence to the exact watched/paused video second, infers its category, and lets you approve & send straight to the agent queue (`POST /api/review/<pid>/<wid>/queue-send`). Also includes version switcher, synchronized side-by-side Before/After player, click-on-video `(x%, y%)` spatial pins, frame stepping, auto-resolved clip/source_t/caption/beat context, structured Iraqi Arabic `agent_brief`, **automatic deduplicated persistence of resolved feedback into `LEARNINGS.md`**, and local approval + direct MP4 download.
 - **5-Check Automated Export QA (`export_qa.py`):** Verifies stream metadata (H.264/HEVC, AAC, yuv420p, BT.709 color tags, `moov`-before-`mdat` faststart), `blackdetect`, `freezedetect` (with intentional still-clip exemptions), EBU R128 `-14 LUFS`/true-peak/silence, and RGB24 source-to-export color fidelity.
 - **Local ASR, Apache-2.0 Word Alignment & Hallucination Audit:** Apple Silicon MLX Whisper + Silero VAD + commercial-safe Apache-2.0 CTC word alignment (`wav2vec2-large-xlsr-53-arabic` / `wav2vec2-base-960h`; non-commercial MMS/CC-BY-NC strictly blocked), prosody emphasis/pause extraction, take selection (`speech_edit.py`), and diagnostic `audit_transcript` (never fabricates speech).
 
@@ -116,7 +117,7 @@ Modules: `voicestudio_bridge.py`, `voiceover.py`, `env_loader.py`, `elevenlabs_c
 
 ## أدوات صادق ستوديو الكاملة · Complete Tools Reference
 
-### A. 24-Tool Local Loopback MCP Server (`python3 mcp_server.py`)
+### A. 26-Tool Local Loopback MCP Server (`python3 mcp_server.py`)
 
 Pure-Python stdlib JSON-RPC 2.0 over `stdin`/`stdout`, strictly restricted to local loopback (`http://127.0.0.1:8794`), with CSRF headers and full 4-token optimistic concurrency guards.
 
@@ -140,8 +141,10 @@ Pure-Python stdlib JSON-RPC 2.0 over `stdin`/`stdout`, strictly restricted to lo
 | | `qa_check_export` | Run 5-check automated delivery QA on rendered MP4 |
 | | `audit_transcript` | Diagnose Whisper boilerplate hallucinations, repetition loops & collapsed timings |
 | | `export_otio` | Export validated OpenTimelineIO `.otio` timeline for DaVinci Resolve |
-| **Timestamped Review** | `get_review_notes` | Read open/resolved `(x%, y%)` timestamped review notes + Iraqi Arabic `agent_brief` |
-| | `resolve_review_notes` | Mark addressed review notes resolved/reopened with resolution notes |
+| **Video Hub & Review** | `list_all_videos` | Aggregate all videos across all projects by status (`needs_review`, `pending_send`, `ready`, `complete`) & channel |
+| | `set_work_status` | Update a work's pipeline status and/or attach its originating `source_chat` link |
+| | `get_review_notes` | Read open/resolved `(x%, y%)` & voice review notes + Iraqi Arabic `agent_brief` |
+| | `resolve_review_notes` | Mark addressed review notes resolved/reopened & auto-save approved preferences to `LEARNINGS.md` |
 | **Opt-In ElevenLabs** | `elevenlabs_status` | Check server-side ElevenLabs configuration & SDK readiness (zero key leak) |
 | | `elevenlabs_list_voices` | List/filter available ElevenLabs voices |
 | | `elevenlabs_generate_voiceover` | Generate TTS (`eleven_v4`) into project `voiceovers/` & attach to work |
@@ -184,11 +187,11 @@ python3 workflow.py resolve-notes --project PROJECT_ID --note-id NOTE_ID --resol
 ```
 
 Key loopback HTTP routes on `http://127.0.0.1:8794`:
-- **UI:** `/` (Editor), `/review/<project_id>/<work_id>` (Timestamped Review Page)
-- **System & Discovery:** `GET /api/health`, `/api/projects`, `/api/project/<pid>`, `/api/search-media/<pid>`, `/api/style-packs`, `/api/fonts`, `/api/motion-bank`
+- **UI:** `/` (Editor), `/hub` (Global Video Hub), `/review/<project_id>/<work_id>` (Timestamped & Voice Review Page)
+- **System & Discovery:** `GET /api/health`, `/api/hub`, `/hub-thumb/<pid>/<wid>/<ver>.jpg`, `/api/projects`, `/api/project/<pid>`, `/api/search-media/<pid>`, `/api/style-packs`, `/api/fonts`, `/api/motion-bank`
 - **Reference Gateway & Parity:** `POST /api/reference-gateway/{analyze,apply,verify-parity}`, `GET /api/reference-gateway/history`, `GET /ref-gateway/<ref_id>/{hook_strip,contact_sheet,parity_diff_sheet}.png`, `GET /motion-parity/<run_id>/parity_diff_sheet.png`
 - **Edit, Render & QA:** `POST /api/{compile-spec,patch-beat,preflight-sheet,vision-matte,export,export-qa,audit-transcript,extract-style}`
-- **Review & ElevenLabs:** `GET /api/review/<pid>/<wid>`, `POST /api/review/<pid>/<wid>/{note,resolve,delete,approve}`, `GET /api/elevenlabs/{status,voices}`, `POST /api/elevenlabs/{tts,sfx}`
+- **Review & ElevenLabs:** `GET /api/review/<pid>/<wid>`, `POST /api/review/<pid>/<wid>/{note,resolve,delete,approve,status,voice-notes,queue-send}`, `GET /api/elevenlabs/{status,voices}`, `POST /api/elevenlabs/{tts,sfx}`
 
 ---
 

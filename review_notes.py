@@ -39,6 +39,22 @@ CATEGORY_LABELS_AR: dict[str, str] = {
 
 NOTE_STATUSES: tuple[str, ...] = ('open', 'resolved')
 
+WORKFLOW_STATUSES: tuple[str, ...] = (
+    'in_progress',
+    'needs_review',
+    'ready',
+    'complete',
+)
+
+WORKFLOW_STATUS_LABELS_AR: dict[str, str] = {
+    'in_progress': 'قيد العمل',
+    'needs_review': 'يحتاج مراجعة',
+    'ready': 'جاهز',
+    'complete': 'مكتمل',
+}
+
+_SAFE_CHAT_URL_SCHEMES = ('http://', 'https://', 'conversation://', 'codex://', 'cursor://', 'claude://')
+
 _SAFE_ID_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
 _ARABIC_DIACRITICS_RE = re.compile(r'[\u064b-\u065f\u0670\u0640]')
 _EPS = 1e-6
@@ -82,6 +98,25 @@ def review_path(data_dir: str | Path, pid: str, wid: str) -> Path:
     return target
 
 
+def _sanitize_source_chat(raw: Any) -> dict[str, Any] | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError('source_chat يجب أن يكون كائن JSON')
+    out: dict[str, Any] = {}
+    for k, max_len in (('tool', 64), ('label', 120), ('conversation_id', 128)):
+        v = raw.get(k)
+        if isinstance(v, str) and v.strip():
+            out[k] = v.strip()[:max_len]
+    raw_url = raw.get('url')
+    if isinstance(raw_url, str) and raw_url.strip():
+        u = raw_url.strip()[:500]
+        if not u.lower().startswith(_SAFE_CHAT_URL_SCHEMES):
+            raise ValueError('رابط المحادثة غير مسموح (يُقبل http/https/conversation فقط)')
+        out['url'] = u
+    return out or None
+
+
 def _empty_review(pid: str, wid: str) -> dict[str, Any]:
     return {
         'schema_version': SCHEMA_VERSION,
@@ -90,6 +125,11 @@ def _empty_review(pid: str, wid: str) -> dict[str, Any]:
         'approved': False,
         'approved_at': None,
         'approved_export': None,
+        'workflow_status': None,
+        'status_updated_at': None,
+        'last_export_version': None,
+        'source_chat': None,
+        'pending_send': None,
         'notes': [],
     }
 
@@ -129,6 +169,14 @@ def _normalize_review_data(raw: Any, pid: str, wid: str) -> dict[str, Any]:
         if not isinstance(n, dict) or not n.get('id'):
             continue
         clean_notes.append(copy.deepcopy(n))
+    wf = raw.get('workflow_status')
+    if wf not in WORKFLOW_STATUSES:
+        wf = None
+    try:
+        sc_clean = _sanitize_source_chat(raw.get('source_chat'))
+    except ValueError:
+        sc_clean = None
+    ps = raw.get('pending_send') if isinstance(raw.get('pending_send'), dict) else None
     return {
         'schema_version': int(raw.get('schema_version') or SCHEMA_VERSION),
         'project_id': str(raw.get('project_id') or pid),
@@ -136,6 +184,11 @@ def _normalize_review_data(raw: Any, pid: str, wid: str) -> dict[str, Any]:
         'approved': bool(raw.get('approved', False)),
         'approved_at': raw.get('approved_at'),
         'approved_export': raw.get('approved_export'),
+        'workflow_status': wf,
+        'status_updated_at': raw.get('status_updated_at'),
+        'last_export_version': raw.get('last_export_version'),
+        'source_chat': sc_clean,
+        'pending_send': copy.deepcopy(ps),
         'notes': clean_notes,
     }
 
@@ -792,9 +845,80 @@ def set_approval(
             if isinstance(export_version, str) and export_version.strip()
             else review.get('approved_export')
         )
+        if review.get('workflow_status') in (None, 'in_progress', 'needs_review'):
+            review['workflow_status'] = 'ready'
+            review['status_updated_at'] = _now_iso()
     else:
         review['approved_at'] = None
         review['approved_export'] = None
+        if review.get('workflow_status') == 'ready':
+            review['workflow_status'] = 'needs_review'
+            review['status_updated_at'] = _now_iso()
+    return _save_review(data_dir, pid, wid, review)
+
+
+def set_workflow_status(
+    data_dir: str | Path,
+    pid: str,
+    wid: str,
+    *,
+    workflow_status: str | None = None,
+    source_chat: dict[str, Any] | None = None,
+    clear_source_chat: bool = False,
+) -> dict[str, Any]:
+    """Update a work's workflow pipeline status and/or linked origin chat metadata atomically."""
+    review = load_review(data_dir, pid, wid)
+    if workflow_status is not None:
+        clean_st = str(workflow_status).strip().lower()
+        if clean_st not in WORKFLOW_STATUSES:
+            raise ValueError(f'حالة العمل غير صالحة: {workflow_status!r} — المسموح: {WORKFLOW_STATUSES}')
+        review['workflow_status'] = clean_st
+        review['status_updated_at'] = _now_iso()
+        if clean_st in ('ready', 'complete'):
+            review['pending_send'] = None
+    if clear_source_chat:
+        review['source_chat'] = None
+    elif source_chat is not None:
+        review['source_chat'] = _sanitize_source_chat(source_chat)
+    return _save_review(data_dir, pid, wid, review)
+
+
+def mark_export_ready_for_review(
+    data_dir: str | Path,
+    pid: str,
+    wid: str,
+    export_version: str | None = None,
+) -> dict[str, Any]:
+    """Automatically transition a work to `needs_review` whenever a new local export completes."""
+    if not pid or not wid:
+        return {}
+    review = load_review(data_dir, pid, wid)
+    review['workflow_status'] = 'needs_review'
+    review['status_updated_at'] = _now_iso()
+    if isinstance(export_version, str) and export_version.strip():
+        review['last_export_version'] = export_version.strip()[:80]
+    review['pending_send'] = None
+    return _save_review(data_dir, pid, wid, review)
+
+
+def mark_pending_send(
+    data_dir: str | Path,
+    pid: str,
+    wid: str,
+    note_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """Queue open review notes as ready for the agent to revise, transitioning status to `in_progress`."""
+    review = load_review(data_dir, pid, wid)
+    open_ids = [n['id'] for n in review.get('notes', []) if n.get('status', 'open') != 'resolved']
+    selected = [nid for nid in (note_ids or open_ids) if nid in open_ids] if note_ids else open_ids
+    review['pending_send'] = {
+        'queued_at': _now_iso(),
+        'note_ids': selected,
+        'count': len(selected),
+    }
+    if selected:
+        review['workflow_status'] = 'in_progress'
+        review['status_updated_at'] = _now_iso()
     return _save_review(data_dir, pid, wid, review)
 
 

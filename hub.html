@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>مكتبة الفيديوهات • Sadeq Studio Hub</title>
+  <link rel="icon" type="image/png" href="/logo.png">
+  <link rel="stylesheet" href="/hub.css">
+</head>
+<body>
+  <header class="hub-header">
+    <div class="hub-brand">
+      <a class="brand-link" href="/" title="العودة إلى محرر Sadeq Studio">
+        <img src="/logo.png" alt="Sadeq Studio" class="brand-logo">
+      </a>
+      <div class="brand-text">
+        <div class="eyebrow">SADEQ STUDIO · VIDEO HUB</div>
+        <h1>مكتبة كل الفيديوهات</h1>
+      </div>
+    </div>
+
+    <div class="hub-search-wrap">
+      <input id="hubSearch" type="search" placeholder="ابحث بعنوان الفيديو، المشروع، أو الستايل…" aria-label="البحث في الفيديوهات">
+    </div>
+
+    <div class="hub-header-actions">
+      <button id="hubRefreshBtn" type="button" class="btn ghost" title="تحديث القائمة">↻ تحديث</button>
+      <a class="btn primary" href="/">▣ فتح المحرر</a>
+    </div>
+  </header>
+
+  <div class="hub-shell">
+    <aside class="hub-sidebar" aria-label="المشاريع والقنوات">
+      <div class="side-section-label">المشاريع · القنوات</div>
+      <div id="channelList" class="channel-list" role="navigation" aria-label="تصفية حسب المشروع"></div>
+
+      <hr class="side-divider">
+
+      <div class="side-section-label">ملخص المراجعة</div>
+      <div class="summary-grid" id="hubSummaryCards">
+        <div class="summary-card needs">
+          <strong id="sumNeedsReview">0</strong>
+          <span>يحتاج مراجعة</span>
+        </div>
+        <div class="summary-card queued">
+          <strong id="sumPendingSend">0</strong>
+          <span>بانتظار الإيجنت</span>
+        </div>
+        <div class="summary-card ready">
+          <strong id="sumReady">0</strong>
+          <span>جاهز</span>
+        </div>
+        <div class="summary-card done">
+          <strong id="sumComplete">0</strong>
+          <span>مكتمل</span>
+        </div>
+      </div>
+
+      <p class="side-footnote">
+        كل فيديو يتصدّر ينزل هنا تلقائياً بحالة «يحتاج مراجعة» — ما يضيع أي فيديو بين المحادثات، وكل شي يبقى محلياً على جهازك.
+      </p>
+    </aside>
+
+    <main class="hub-main">
+      <div class="status-bar" id="statusTabs" role="tablist" aria-label="تصفية حسب الحالة">
+        <button type="button" class="status-tab active" data-status="all" role="tab" aria-selected="true">
+          الكل <span id="cntAll" class="pill">0</span>
+        </button>
+        <button type="button" class="status-tab" data-status="needs_review" role="tab" aria-selected="false">
+          <i class="sdot st-needs_review"></i>يحتاج مراجعة <span id="cntNeedsReview" class="pill">0</span>
+        </button>
+        <button type="button" class="status-tab" data-status="in_progress" role="tab" aria-selected="false">
+          <i class="sdot st-in_progress"></i>قيد العمل <span id="cntInProgress" class="pill">0</span>
+        </button>
+        <button type="button" class="status-tab" data-status="pending_send" role="tab" aria-selected="false">
+          <i class="sdot st-pending"></i>بانتظار الإيجنت <span id="cntPendingSend" class="pill">0</span>
+        </button>
+        <button type="button" class="status-tab" data-status="ready" role="tab" aria-selected="false">
+          <i class="sdot st-ready"></i>جاهز <span id="cntReady" class="pill">0</span>
+        </button>
+        <button type="button" class="status-tab" data-status="complete" role="tab" aria-selected="false">
+          <i class="sdot st-complete"></i>مكتمل <span id="cntComplete" class="pill">0</span>
+        </button>
+      </div>
+
+      <div id="hubError" class="hub-error" role="alert" hidden></div>
+
+      <section id="videoGrid" class="video-grid" aria-label="قائمة الفيديوهات"></section>
+
+      <div id="hubEmpty" class="hub-empty" hidden>
+        <span class="empty-icon" aria-hidden="true">◎</span>
+        <b id="hubEmptyTitle">ماكو فيديوهات مطابقة حالياً</b>
+        <p id="hubEmptyDesc">جرّب تغيّر الفلتر أو افتح مشروع بالمحرر وصدّر أول نسخة حتى تنزل هنا تلقائياً.</p>
+        <a class="btn primary" href="/">فتح المحرر</a>
+      </div>
+    </main>
+  </div>
+
+  <div id="hubToast" class="hub-toast" role="status" aria-live="polite" hidden></div>
+  <script src="/hub.js"></script>
+</body>
+</html>

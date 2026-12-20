@@ -136,6 +136,18 @@ def main(argv=None):
     vp_cmd.add_argument('--version',default=None)
     vp_cmd.add_argument('--fps',type=float,default=10.0)
     vp_cmd.add_argument('--frames',type=int,default=8)
+    hub_cmd=sub.add_parser('hub')
+    hub_cmd.add_argument('--status',choices=['all','needs_review','in_progress','pending_send','ready','complete'],default='all')
+    hub_cmd.add_argument('--project',default='')
+    hub_cmd.add_argument('--query','-q',default='')
+    ss_cmd=sub.add_parser('set-status')
+    ss_cmd.add_argument('--project',required=True)
+    ss_cmd.add_argument('--work',default=None)
+    ss_cmd.add_argument('--status',choices=['in_progress','needs_review','ready','complete'],default=None)
+    ss_cmd.add_argument('--chat-url',default=None)
+    ss_cmd.add_argument('--chat-label',default=None)
+    ss_cmd.add_argument('--chat-tool',default=None)
+    ss_cmd.add_argument('--chat-id',default=None)
     eqa_cmd=sub.add_parser('export-qa')
     eqa_cmd.add_argument('--project',default='')
     eqa_cmd.add_argument('--work',default=None)
@@ -320,6 +332,26 @@ def main(argv=None):
         if not payload.get('clone_path') and not payload.get('project_id'):
             raise ValueError('حدد --clone أو --project (مع تصدير جاهز) للمقارنة')
         result=client.call('/api/reference-gateway/verify-parity',payload,timeout=180)
+    elif args.action=='hub':
+        qs={}
+        if args.status and args.status!='all': qs['status']=args.status
+        if args.project: qs['project']=client.resolve(args.project)['id']
+        if args.query: qs['q']=args.query
+        result=client.call('/api/hub'+('?'+urlencode(qs) if qs else ''))
+    elif args.action=='set-status':
+        chosen=client.resolve(args.project); pid=chosen['id']
+        wid=args.work or client.call('/api/project/'+pid)['project'].get('active_work_id')
+        if not wid: raise ValueError('ماكو فيديو مفتوح بهالمشروع؛ حدد --work')
+        payload={}
+        if args.status: payload['workflow_status']=args.status
+        sc_obj={}
+        if args.chat_url: sc_obj['url']=args.chat_url
+        if args.chat_label: sc_obj['label']=args.chat_label
+        if args.chat_tool: sc_obj['tool']=args.chat_tool
+        if args.chat_id: sc_obj['conversation_id']=args.chat_id
+        if sc_obj: payload['source_chat']=sc_obj
+        if not payload: raise ValueError('حدد --status أو بيانات --chat-* للتحديث')
+        result=client.call(f'/api/review/{pid}/{wid}/status',payload)
     elif args.action=='export-qa':
         payload={}
         if args.project:

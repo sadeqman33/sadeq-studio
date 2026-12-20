@@ -33,16 +33,34 @@
           <h1 id="workTitle">مراجعة الفيديو</h1>
           <span id="projectBadge" class="meta-chip" hidden></span>
           <span id="stylePackBadge" class="meta-chip style-pack-chip" hidden></span>
+          <select id="workflowStatusSelect" class="workflow-status-select" aria-label="حالة سير العمل">
+            <option value="needs_review">يحتاج مراجعة</option>
+            <option value="in_progress">قيد العمل</option>
+            <option value="ready">جاهز</option>
+            <option value="complete">مكتمل</option>
+          </select>
           <span id="approvalBadge" class="approval-badge" data-approved="false">قيد المراجعة</span>
         </div>
       </div>
     </div>
 
     <div class="header-actions">
+      <a id="openHubLink" class="btn ghost" href="/hub" title="مكتبة كل الفيديوهات والمراجعات">
+        <span class="btn-icon" aria-hidden="true">▦</span>
+        <span>مكتبة الفيديوهات</span>
+      </a>
+      <a id="openSourceChatBtn" class="btn ghost" href="#" target="_blank" rel="noopener noreferrer" hidden title="فتح المحادثة الأصلية التي أنشأت هذا الفيديو">
+        <span class="btn-icon" aria-hidden="true">↗</span>
+        <span id="openSourceChatLabel">فتح المحادثة</span>
+      </a>
       <button id="copyPromptBtn" type="button" class="btn primary">
         <span class="btn-icon" aria-hidden="true">✦</span>
         <span>نسخ ملاحظات للذكاء الاصطناعي</span>
         <span id="openCountBadge" class="count-pill">0</span>
+      </button>
+      <button id="queueSendBtn" type="button" class="btn accent-soft" title="إرسال الملاحظات المفتوحة إلى طابور الإيجنت ونسخ البرومبت">
+        <span class="btn-icon" aria-hidden="true">➤</span>
+        <span>أرسل للـ Agent</span>
       </button>
       <button id="approveBtn" type="button" class="btn approve-btn" aria-pressed="false">
         <span class="btn-icon" aria-hidden="true">✓</span>
@@ -216,6 +234,34 @@
 
     <!-- Notes Composer & Open/Resolved Sidebar Column -->
     <aside class="notes-column" aria-label="الملاحظات والتعديلات">
+      <!-- Voice Review Recorder (Local MLX Whisper -> Timestamped Notes) -->
+      <section id="voiceReviewBox" class="voice-review-card panel" aria-label="تسجيل ملاحظات بالصوت محلياً">
+        <div class="voice-review-head">
+          <div>
+            <strong>🎙️ ملاحظات بالصوت (Whisper محلي)</strong>
+            <small id="voiceReviewHint">اضغط تسجيل واحچي وأنت تشاهد أو توگف الفيديو — يفرّغ كلامك تلقائياً لملاحظات موقّتة بالثانية.</small>
+          </div>
+          <span id="voiceRecTimer" class="tc-chip" dir="ltr" hidden>00:00</span>
+        </div>
+        <div class="voice-review-controls">
+          <button id="voiceRecordBtn" type="button" class="btn voice-rec-btn" aria-pressed="false">
+            <span class="rec-dot" aria-hidden="true"></span>
+            <span id="voiceRecordLabel">🎙️ سجّل ملاحظاتك بالصوت</span>
+          </button>
+        </div>
+        <div id="voiceDraftWrap" class="voice-draft-wrap" hidden>
+          <div class="voice-draft-head">
+            <strong id="voiceDraftTitle">مسودة الملاحظات الصوتية</strong>
+            <div class="voice-draft-actions">
+              <button id="voiceAcceptSendBtn" type="button" class="btn small primary">✓ اعتماد وإرسال للـ Agent</button>
+              <button id="voiceRedoBtn" type="button" class="btn small">↻ إعادة</button>
+              <button id="voiceDiscardBtn" type="button" class="btn small ghost">إلغاء</button>
+            </div>
+          </div>
+          <div id="voiceDraftList" class="voice-draft-list"></div>
+        </div>
+      </section>
+
       <!-- Composer Card -->
       <section id="noteComposer" class="composer-card panel" aria-label="إضافة ملاحظة جديدة">
         <div class="composer-head">

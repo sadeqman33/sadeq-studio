@@ -47,7 +47,7 @@ except Exception:
 ROOT = Path(__file__).resolve().parent
 DEFAULT_RUNTIME_JSON = Path.home() / '.config' / 'sadeq-studio' / 'runtime.json'
 SERVER_NAME = 'sadeq-studio'
-SERVER_VERSION = '1.3.0'
+SERVER_VERSION = '1.4.0'
 SUPPORTED_PROTOCOL_VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')
 DEFAULT_PROTOCOL_VERSION = '2024-11-05'
 DEFAULT_STUDIO_URL = 'http://127.0.0.1:8794'
@@ -1191,6 +1191,78 @@ TOOLS: list[dict[str, Any]] = [
             'additionalProperties': False,
         },
     },
+    {
+        'name': 'list_all_videos',
+        'description': (
+            'Fetch the Global Video Hub snapshot (GET /api/hub) across ALL local Sadeq Studio projects '
+            'and works so videos never get lost across chat sessions. Returns per-status counts '
+            '(needs_review, in_progress, pending_send, ready, complete), per-project channels, open review '
+            'notes counts, latest export versions, source_chat backlinks, and direct review_url / editor_url links.'
+        ),
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'status': {
+                    'type': 'string',
+                    'enum': ['all', 'needs_review', 'in_progress', 'pending_send', 'ready', 'complete'],
+                    'default': 'all',
+                    'description': 'Optional workflow status filter (default "all").',
+                },
+                'project_id': {
+                    'type': 'string',
+                    'description': 'Optional project ID or unique name to filter to a single project channel.',
+                },
+                'query': {
+                    'type': 'string',
+                    'description': 'Optional substring search across work titles, project names, and style packs.',
+                },
+            },
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'set_work_status',
+        'description': (
+            'Update a work\'s Global Video Hub workflow_status (in_progress | needs_review | ready | complete) '
+            'and/or attach/update its originating source_chat backlink ({tool, label, url, conversation_id}) '
+            'via POST /api/review/<pid>/<wid>/status so Sadeq can jump back to the original chat from /hub or /review.'
+        ),
+        'inputSchema': {
+            'type': 'object',
+            'required': ['project_id', 'work_id'],
+            'properties': {
+                'project_id': {
+                    'type': 'string',
+                    'description': 'Project ID (12-char hex) or unique project name.',
+                },
+                'work_id': {
+                    'type': 'string',
+                    'description': 'Exact work ID to update.',
+                },
+                'workflow_status': {
+                    'type': 'string',
+                    'enum': ['in_progress', 'needs_review', 'ready', 'complete'],
+                    'description': 'Optional new workflow status.',
+                },
+                'source_chat': {
+                    'type': 'object',
+                    'properties': {
+                        'tool': {'type': 'string', 'description': 'Agent/client label (e.g. "Antigravity", "Codex", "Claude Code").'},
+                        'label': {'type': 'string', 'description': 'Short button text (e.g. "فتح محادثة الريل").'},
+                        'url': {'type': 'string', 'description': 'Optional http(s):// or conversation:// link back to the originating chat.'},
+                        'conversation_id': {'type': 'string', 'description': 'Optional originating conversation ID.'},
+                    },
+                    'additionalProperties': False,
+                },
+                'clear_source_chat': {
+                    'type': 'boolean',
+                    'default': False,
+                    'description': 'Set true to remove an existing source_chat link.',
+                },
+            },
+            'additionalProperties': False,
+        },
+    },
 ]
 
 
@@ -2284,6 +2356,56 @@ class SadeqStudioMCPServer:
         ds_url = out.get('diff_sheet_url')
         if isinstance(ds_url, str) and ds_url.startswith('/'):
             out['diff_sheet_full_url'] = self.client.base_url + ds_url
+        return out
+
+    def _tool_list_all_videos(self, args: dict[str, Any]) -> dict[str, Any]:
+        params: dict[str, str] = {}
+        st = str(args.get('status') or '').strip()
+        if st and st != 'all':
+            params['status'] = st
+        raw_pid = str(args.get('project_id') or '').strip()
+        if raw_pid:
+            params['project'] = self.client.resolve_project_id(raw_pid)
+        q = str(args.get('query') or '').strip()
+        if q:
+            params['q'] = q
+        path = '/api/hub' + (('?' + urllib.parse.urlencode(params)) if params else '')
+        res = self.client.get(path)
+        out = dict(res) if isinstance(res, dict) else {'ok': True, 'videos': []}
+        out.setdefault('ok', True)
+        out['hub_url'] = self.client.base_url + '/hub'
+        videos = out.get('videos')
+        if isinstance(videos, list):
+            for v in videos:
+                if not isinstance(v, dict):
+                    continue
+                if isinstance(v.get('review_url'), str) and v['review_url'].startswith('/'):
+                    v['review_full_url'] = self.client.base_url + v['review_url']
+                if isinstance(v.get('editor_url'), str) and v['editor_url'].startswith('/'):
+                    v['editor_full_url'] = self.client.base_url + v['editor_url']
+        return out
+
+    def _tool_set_work_status(self, args: dict[str, Any]) -> dict[str, Any]:
+        pid = self.client.resolve_project_id(args['project_id'])
+        wid = str(args.get('work_id') or '').strip()
+        if not wid:
+            raise ValueError('work_id is required')
+        payload: dict[str, Any] = {}
+        if args.get('workflow_status') is not None:
+            payload['workflow_status'] = str(args['workflow_status']).strip()
+        if args.get('source_chat') is not None:
+            payload['source_chat'] = args['source_chat']
+        if args.get('clear_source_chat'):
+            payload['clear_source_chat'] = True
+        if not payload:
+            raise ValueError('Provide workflow_status, source_chat, or clear_source_chat=true')
+        res = self.client.post(f'/api/review/{pid}/{wid}/status', payload)
+        out = dict(res) if isinstance(res, dict) else {'ok': True}
+        out.setdefault('ok', True)
+        out['project_id'] = pid
+        out['work_id'] = wid
+        out['hub_url'] = self.client.base_url + '/hub'
+        out['review_url'] = self._review_url(pid, wid)
         return out
 
     def call_tool(self, name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:

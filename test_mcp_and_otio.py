@@ -947,7 +947,7 @@ class MCPStdioRoundTripTests(unittest.TestCase):
         self.assertEqual(by_id[1]['result']['serverInfo']['name'], 'sadeq-studio')
         self.assertEqual(by_id[2]['result'], {})
 
-        # tools/list exposes all 24 typed tools & requires conflict tokens on patch_beat and apply_reference_style
+        # tools/list exposes all 26 typed tools & requires conflict tokens on patch_beat and apply_reference_style
         tools_by_name = {t['name']: t for t in by_id[3]['result']['tools']}
         tool_names = [t['name'] for t in by_id[3]['result']['tools']]
         expected_tools = [
@@ -960,9 +960,10 @@ class MCPStdioRoundTripTests(unittest.TestCase):
             'elevenlabs_generate_voiceover', 'elevenlabs_generate_sfx',
             'analyze_reference_link', 'apply_reference_style',
             'verify_reference_parity',
+            'list_all_videos', 'set_work_status',
         ]
         self.assertEqual(tool_names, expected_tools)
-        self.assertEqual(len(tool_names), 24)
+        self.assertEqual(len(tool_names), 26)
         self.assertTrue(
             {'work_id', 'memory_revision', 'base_fingerprint', 'asset_fingerprints'}.issubset(
                 set(tools_by_name['patch_beat']['inputSchema']['required'])

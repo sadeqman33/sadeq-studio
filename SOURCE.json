@@ -1,6 +1,6 @@
 {
   "name": "Sadeq Studio",
-  "version": "0.23.0",
+  "version": "0.24.0",
   "author": "Sadeq Ammar",
   "scope": "Standalone local app and project-aware agent workflow",
   "application_origin": "Original standalone implementation developed for Sadeq",
@@ -84,16 +84,16 @@
     "notes": "Read-only FFmpeg scdet cut-cadence, RGB24/Pillow color mood/palette, motion energy, and labeled contact-sheet extraction from local reference clips, project assets, or public unauthenticated URLs. Respects active project brand memory by default."
   },
   "review_loop": {
-    "origin": "Original Timestamped Review Page, Review-to-LEARNINGS Auto-Memory and revision storage (review.html, review.css, review.js, review_notes.py, project_memory.py)",
-    "notes": "Serves /review/<project_id>/<work_id> with export version switching, synchronized side-by-side Before/After comparison, click-on-video (x%, y%) spatial pins, frame stepping, auto-resolved clip/caption/beat context, structured Iraqi Arabic agent brief, automatic deduplicated recording of resolved feedback into LEARNINGS.md (save_to_learnings=true default), and local approval/download."
+    "origin": "Original Global Video Hub, Live Voice Review, Timestamped Review Page, Review-to-LEARNINGS Auto-Memory and revision storage (video_hub.py, hub.html, hub.css, hub.js, review.html, review.css, review.js, review_notes.py, project_memory.py)",
+    "notes": "Serves Global Video Hub at /hub aggregating every work across all local projects by channel/project and pipeline status (needs_review auto-triggered on export, in_progress, ready, complete) with cached poster thumbnails and source_chat backlinks, plus /review/<project_id>/<work_id> featuring Live Voice-to-Timestamped-Notes recording via local offline MLX Whisper, export version switching, synchronized Before/After comparison, click-on-video (x%, y%) spatial pins, frame stepping, auto-resolved clip/caption/beat context, structured Iraqi Arabic agent brief, automatic deduplicated recording of resolved feedback into LEARNINGS.md, and local approval/download."
   },
   "export_qa": {
     "origin": "Original Automated Export QA and Whisper Hallucination Auditor (export_qa.py)",
     "notes": "Read-only 5-check MP4 verification (BT.709/faststart stream metadata, blackdetect, freezedetect with still-clip exemptions, EBU R128 loudness/clipping/silence, source-to-export RGB24 color fidelity) plus diagnostic transcript audit without fabricating speech."
   },
   "mcp_server": {
-    "origin": "Original 24-tool Local Loopback MCP Server and Canonical Skill Sync (mcp_server.py, sync_local_skills.py)",
-    "notes": "Pure Python stdlib JSON-RPC 2.0 over stdin/stdout strictly bound to loopback (127.0.0.1:8794) with decoupled runtime.json data_dir resolution, including 3 Fast Reference Link Gateway & Closed-Loop Parity tools (analyze_reference_link, apply_reference_style, verify_reference_parity) and 4 opt-in ElevenLabs MCP tools (elevenlabs_status, elevenlabs_list_voices, elevenlabs_generate_voiceover, elevenlabs_generate_sfx)."
+    "origin": "Original 26-tool Local Loopback MCP Server and Canonical Skill Sync (mcp_server.py, sync_local_skills.py)",
+    "notes": "Pure Python stdlib JSON-RPC 2.0 over stdin/stdout strictly bound to loopback (127.0.0.1:8794) with decoupled runtime.json data_dir resolution, including Global Video Hub tools (list_all_videos, set_work_status), 3 Fast Reference Link Gateway & Closed-Loop Parity tools (analyze_reference_link, apply_reference_style, verify_reference_parity), and 4 opt-in ElevenLabs MCP tools (elevenlabs_status, elevenlabs_list_voices, elevenlabs_generate_voiceover, elevenlabs_generate_sfx)."
   },
   "elevenlabs": {
     "sdk": "@elevenlabs/elevenlabs-js@2.81.0 (MIT)",

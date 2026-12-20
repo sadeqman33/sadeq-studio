@@ -1,6 +1,6 @@
 {
-  "version": 8,
-  "studio_version": "0.23.0",
+  "version": 9,
+  "studio_version": "0.24.0",
   "implemented": {
     "analysis": "chronological sampled stills + full-audio local ASR + Silero VAD pause-safe chunking + commercial-safe Apache-2.0 CTC word alignment (wav2vec2-large-xlsr-53-arabic / wav2vec2-base-960h; MMS/CC-BY-NC blocked) + local prosody emphasis/pause extraction + Whisper hallucination & timing audit (audit_transcript) + rotation-aware visual anchors & face/chest safe zones",
     "memory": "per-project PROJECT.md/STYLE.md/LEARNINGS.md + typed JSON + user overrides + strict per-project brand palette precedence (zero cross-brand bleed); decoupled data_dir precedence (SADEQ_DATA_DIR -> runtime.json['data_dir'] -> runtime.json['runtime_root']/data -> ROOT/data)",
@@ -33,7 +33,9 @@
         "elevenlabs_generate_sfx",
         "analyze_reference_link",
         "apply_reference_style",
-        "verify_reference_parity"
+        "verify_reference_parity",
+        "list_all_videos",
+        "set_work_status"
       ]
     },
     "reference_gateway": {
@@ -102,16 +104,21 @@
       "opt_in": "Explicit user request only; never replaces or falls back from local VoiceStudio automatically; API key stays strictly server-side in gitignored .env"
     },
     "review_loop": {
+      "hub_route": "/hub",
       "page_route": "/review/<project_id>/<work_id>",
       "storage": "<SADEQ_DATA_DIR>/<project_id>/works/<work_id>/review_notes.json (atomic temp+fsync+os.replace)",
       "features": [
+        "Global Video Hub (/hub) across all local projects with per-project channel sidebar, workflow statuses (needs_review auto-set on export, in_progress, ready, complete), cached export thumbnails, and source_chat backlinks",
+        "Live Voice-to-Timestamped-Notes recording in /review via offline local MLX Whisper (.venv-asr) mapping spoken utterances to watched/paused video seconds",
         "version switcher + synchronized side-by-side Before/After compare mode",
         "click-on-video (x%, y%) spatial target pins",
         "frame-accurate stepping & 6 Arabic categories (caption, card, audio, cut, color, general)",
         "auto-resolved active clip/source_t/caption/beat/layer/sfx context",
-        "structured Iraqi Arabic agent_brief + automatic Review-to-LEARNINGS.md persistence + local approve & direct MP4 download"
+        "structured Iraqi Arabic agent_brief + Send-to-Agent revision queue + automatic Review-to-LEARNINGS.md persistence + local approve & direct MP4 download"
       ],
       "mcp_tools": [
+        "list_all_videos",
+        "set_work_status",
         "get_review_notes",
         "resolve_review_notes"
       ]

@@ -429,11 +429,11 @@ class ServerAndMCPElevenLabsTests(unittest.TestCase):
             # 4. End-to-end MCP JSON-RPC 2.0 server against loopback Studio server
             mcp = mcp_server.SadeqStudioMCPServer(base_url=self.base_url, data_dir=server.DATA)
 
-            # tools/list exposes all 24 tools including 4 ElevenLabs tools
+            # tools/list exposes all 26 tools including 4 ElevenLabs tools
             list_resp = mcp.handle_message({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
             tools = list_resp['result']['tools']
             tool_names = [t['name'] for t in tools]
-            self.assertEqual(len(tool_names), 24)
+            self.assertEqual(len(tool_names), 26)
             for name in ('elevenlabs_status', 'elevenlabs_list_voices', 'elevenlabs_generate_voiceover', 'elevenlabs_generate_sfx'):
                 self.assertIn(name, tool_names)
 
