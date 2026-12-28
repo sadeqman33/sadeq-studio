@@ -176,16 +176,31 @@ Never repeat the same generic whoosh across every cut and never let SFX overpowe
 
 ---
 
-## 8. After Effects Graph-Editor Keyframes & 180° Shutter Motion Discipline (`ae_motion_kit.js`)
+## 8. After Effects Graph-Editor Keyframes, Complete Exit Choreography & 180° Shutter Motion Discipline (`ae_motion_kit.js` v2.2)
 
-Never ship stiff/fake motion built from instant-start `1 - (1-t)^n` ramps, jittery cosine springs, or abrupt `if/else` scene teleports:
-1. **True Cubic-Bezier Speed Graph (`ae_motion_kit.js`):** Drive every property (`x`, `y`, `scale`, `rotation`, `clip`, `opacity`) via solved multi-keyframe tracks `AEMotion.kf(t, [...])` with smooth `v=0` starts & stops:
-   - **`aeSnappy` (`0.22, 0.0, 0.14, 1.0`):** True AE `18%` Easy-In launch + `85%` incoming Easy-Out magnetic settle (workhorse for UI cards & hero headlines).
-   - **`aeSilk` (`0.76, 0.0, 0.24, 1.0`) / `aeHeroWhip` (`0.85, 0.0, 0.15, 1.0`):** Liquid S-curve bell-graph for camera zooms, sweeps, and continuous object morphs.
-   - **`aeWhipIn` (`0.70, 0.0, 0.84, 0.0`) / `aeCrashOut` (`0.84, 0.0, 0.96, 0.0`):** Accelerating exits (`v=0` → peak speed right on the cut) paired with `aeWhipOut` (`0.16, 1.0, 0.30, 1.0`) catching residual momentum on the incoming shot.
-2. **Anticipation & Secondary Follow-Through:** Add a `100–130ms` reverse wind-up (`-5%..-7%`) before major launches/dives, and lag child text/badges `55–100ms` behind their parent card so motion reads as physical weight.
-3. **Continuous Shot Handoffs (Cut on Motion, Never on Rest):** Morph a carrier object or dive/pull the camera continuously across act seams so Beat N physically becomes Beat N+1.
-4. **180° Optical Shutter Motion Blur:** Render fast kinetic motion-graphics with `5–6x` temporal subframe accumulation across the 180° shutter window (`render_shutter_3d.mjs --shutter 180 --subframes 5`) so peak-velocity moves carry natural optical blur while settled frames stay razor-sharp.
+Never ship stiff/fake motion built from instant-start `1 - (1-t)^n` ramps, jittery cosine springs, abrupt `if (t < tEnd)` element disappearances, dead-still fade-outs, or simultaneous single-frame group deletions. Every animated object MUST obey these **8 Pro Motion Laws** via `ae_motion_kit.js` v2.2:
+
+1. **Mandatory 3-Phase Complete Lifecycle (`Enter → Living Hold → Intentional Exit`):** Never draw any text, card, badge, 3D phone, lower-third, or graphic with a raw `if (t >= tIn && t < tOut)` cutoff. Drive every layer through `AEMotion.elementLifecycle(t, tIn, tOut, opts)` (or `phrasePresence` for kinetic Arabic captions) so every element enters from `v = 0`, breathes continuously while held (`frozen_frames == 0`), and executes an intentional physical exit (`~40%` faster than entrance).
+2. **Asymmetric After Effects Speed-Graph Curves (`EASE`):**
+   - **Entrance (Arrive & Settle):** `aeSnappy` `cubic-bezier(0.22, 0.0, 0.14, 1.0)` (`320–420ms` — `18%` Easy-In launch from `v = 0` → `86%` long magnetic Easy-Out settle to `v = 0`).
+   - **On-Screen Move / Camera / Wipe (A → B):** `aeSilk` `cubic-bezier(0.76, 0.0, 0.24, 1.0)` or `aeHeroWhip` `cubic-bezier(0.85, 0.0, 0.15, 1.0)` (`360–440ms` — deep symmetrical S-curve, `v = 0` at both ends).
+   - **Intentional Exit (Accelerate & Clear):** `aeWhipIn` `cubic-bezier(0.68, 0.0, 0.84, 0.0)` or `aeGentleExit` `cubic-bezier(0.52, 0.0, 0.84, 0.16)` (`180–260ms` — starts smoothly from `v = 0` and accelerates cleanly off-frame/into mask, NEVER decelerating to a dead stop on screen before vanishing!).
+   - **Overshoot Budget:** `< 9%` of moves (`aeSubtlePop` `+5%` settle, max once per scene; `0%` on serious/spiritual/luxury edits).
+3. **5 Authored Intentional Exit Modes (`elementLifecycle(..., { exitMode })`):**
+
+| Exit Mode | Physics & Curve | Ideal Elements | Behavior |
+|---|---|---|---|
+| `'whip_off'` (default) | `aeWhipIn` (`180–240ms`) | Cards, callouts, badges, floating props | Smooth `v = 0` Easy-In launch accelerating along `(exitX, exitY)` + subtle `1.0 → 0.96` taper + motion softness + travel-locked alpha |
+| `'mask_retract'` | `aeSilk` (`200–240ms`) | Lower-thirds, split-lines, editorial titles | Physically retracts behind clip baseline (`clipProgress: 1 → 0`) + `-16px` follow-through travel (zero ghost-fade in place) |
+| `'recede_blur'` | `aeGentleExit` (`220–260ms`) | Background cards, focal swap layers, images | Recedes into Z-depth (`scale: 1.0 → 0.91`, `blurPx: 0 → 8.5px`, `-14px` drift) so foreground takes focus |
+| `'contract_replace'` | `aeWhipIn` (`180–220ms`) | Swapping stat pills / modular containers | Container contracts (`scale: 1.0 → 0.92`, `clip: 1.0 → 0.08`) handing off space to replacement card |
+| `'occlude_hold'` | Living drift (`occludeDur = 0.38s`) | Scene-end elements under full transitions | Stays alive & drifting (`alpha = 1`) until physically covered by overscanned `curtainWipeTransition` / incoming surface |
+
+4. **Multi-Channel Motion (Never Opacity Alone):** Combine at least 2 channels on every entrance and exit (position/clip-mask + scale or optical focus blur `7–9px → 0`), using opacity strictly correlated to movement — never fading while stationary.
+5. **Pre-Exit Anticipation (`anticipation: true`, `60–100ms`):** On hero cards and 3D hardware departures, add a subtle `75ms` reverse wind-up (`-16%` pull + `-1.8%` scale dip via `aeEasy`) right before accelerating out.
+6. **Staggered Group Follow-Through (`AEMotion.staggerLifecycle`):** Stagger child entrances by `40–70ms` (`staggerIn: 0.055s`) AND cascade child exits by `35–60ms` (`staggerOut: 0.042s`, `'first_out'` or `'reverse'`) so multi-part cards/checklists never vanish on one frame.
+7. **Overlapping Handoffs (`AEMotion.handoffOverlap`, `80–110ms`) & 1/3 Screen Restraint:** Overlap outgoing exits with incoming entrances by `80–110ms` (`0.09s` default); animate only **1 Hero** boldly per moment (`<= 1/3` of screen elements transitioning simultaneously); move multi-part UI inside one shared camera transform.
+8. **180° Optical Shutter Motion Blur:** Render fast kinetic motion-graphics with adaptive temporal subframe accumulation across the 180° shutter window (`render_shutter_3d.mjs --shutter 180 --subframes 5 --transition-subframes 14` via `window.__isTransitionWindow(t)`) so peak-velocity moves carry natural optical blur while settled frames stay razor-sharp.
 
 ## 9. Real 3D Hardware, Environmental Mockups & Source-First Forensic Fidelity
 Derived directly from Sadeq Ammar's production critiques:
@@ -243,6 +258,22 @@ Upgraded directly from Sadeq Ammar's music & visual critique to eliminate clashi
 3. **Cohesive Grounded 3D & Motion-Safe Matting (`pro_matting_engine.py` v2.1):**
    - Never paste floating ungrounded 3D bars over a 2D photograph or float random 3D spheres next to a speaker's ear; keep 3D props in unified shadow-receiving stages with generous `>= 80px` horizontal margins.
    - Use split upper-head (`min`) vs lower-hand (`max`) portrait gating so fast moving hands are never bitten, plus outer-perimeter chromatic upholstery suppression to remove grey sofa/armchair triangles touching white sleeves, and dark-hair sheer fringe despill.
+
+---
+
+## 13. SOTA VFX Video Matting (`v0.28.0` — `SAM 2.1 Video` + `MatAnyone` + `ViTMatte` + Pyramid Color Unmix)
+
+Permanently replaces legacy `RVM` and manual OpenCV color/luma clothing filters after Sadeq Ammar flagged chewed white sleeves, milky ghutra fog, and dark grey double-outlines on Warm Parchment:
+
+1. **Strictly Banned Anti-Patterns:**
+   - NEVER use legacy `RobustVideoMatting` (`RVM`) — its trimap-free alpha bleeds `10–15px` milky fog around white ghutras on white walls and softens hair wisps.
+   - NEVER use manual OpenCV luma/chroma thresholds to erase armchairs/sofas — they mistake shaded garment folds for grey upholstery and chew jagged bites out of white sleeves.
+   - NEVER inject lone single-part prompts onto unpropagated mid-clip frames before `SAM 2.1` video propagation (that poisons whole-person video memory).
+2. **Mandatory 3-Stage VFX Pipeline (`pro_matting_engine.py` v3.0 / `workflow.py cutout-pro`):**
+   - **Stage 1 (`SAM 2.1 Video` — `facebook/sam2.1-hiera-large`):** Generate geometric point prompts + bounding box from `Mask2Former` + `MediaPipe` strictly as a prompt oracle, run 5 rounds of Closed-Loop Frame-0 Self-Correction (auto-handling exposed dark hair vs. headwear/ghutra, locking face/beard/agal/drapes/collar/sleeves/hands while excluding sofas and wooden chair crests), propagate continuously across keyframes (`sam2_stride=3` = 20Hz), and warp across intermediate 60fps frames via `cv2.DISOpticalFlow`.
+   - **Stage 2 (`MatAnyone` CVPR 2025 + `ViTMatte` Narrow Adaptive Trimap at Full 60fps):** Propagate `MatAnyone` (`PeiqingYang/MatAnyone`, `n_warmup=10`, `mask0 * 255.0`) across every 60fps frame, lock `definite_fg` (`erode 3px` clothing / `6px` hair) to `alpha = 1.0` and outside `possible_fg` (`dilate 2px` clothing / `13px` hair excluding furniture) to `alpha = 0.0`, refine the razor-narrow transition ribbon with `ViTMatte` (`hustvl/vitmatte-base-composition-1k`), and fuse with light motion-compensated `DISOpticalFlow` smoothing.
+   - **Stage 3 (`Border-Only 6-Level Pyramid Foreground Color Propagation`):** Propagate nearest pure interior foreground RGB (`F_pure`) and exterior background RGB (`B_pure`) onto semi-transparent edge pixels ONLY (`0.004 < alpha < 0.992`), unmixing foreground color cleanly without touching interior pixels — eliminating BOTH dark double-outlines on Warm Parchment AND bright halos on Midnight Black.
+3. **Mandatory Visual Verification:** Always inspect the 3-background diagnostic proof sheet (`Midnight Black | Warm Parchment | Chroma Emerald`) AND Before/After edge zooms (`render_ab_comparison_sheet`) at high resolution before compositing into final renders.
 
 
 

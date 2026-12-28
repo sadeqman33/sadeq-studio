@@ -61,6 +61,17 @@ CORE_TASTE_ENTRIES: list[dict[str, Any]] = [
         'enforced_by': ['ae_motion_kit.js', 'render_shutter_3d.mjs', 'export_qa.py(frozen_frames)'],
     },
     {
+        'id': 'core-complete-motion-lifecycle-no-abrupt-vanish',
+        'date': '2026-12-28',
+        'kind': 'rejected',
+        'category': 'motion',
+        'quote_ar': 'يتعلم الـ easy in easy out، وأن الحركة ما تختفي فجأة، لازم يكون لها نهاية معينة بالحركة.',
+        'what_failed': 'Elements (cards, text, 3D objects, badges) disappeared abruptly via 1-frame boolean cutoffs (`if (t < end)`), stationary fade-outs, or simultaneous single-frame group deletion without exit choreography.',
+        'permanent_rule_ar': 'ممنوع اختفاء أي عنصر فجأة أو تجميده ثم حذفه (`if (t < tEnd)`)! كل عنصر متحرك (نص، بطاقة، تليفون 3D، شارة، خط) لازم يمر بدورة حياة كاملة من 3 مراحل عبر `AEMotion.elementLifecycle` / `staggerLifecycle`: (1) دخول Easy-In/Easy-Out يبدأ من سرعة 0 ويستقر بنعومة (`aeSnappy`)، (2) بقاء حي بحركة تنفس خفيفة (`frozen_frames == 0`)، (3) نهاية حركية مقصودة (`Intentional Exit` أسرع ~40% بمنحنى تسارع `aeWhipIn` أو سحب داخل قناع `mask_retract` أو تراجع عمق وبؤرة `recede_blur` أو تغطية فيزيائية كاملة تحت انتقال `occlude_hold` + `curtainWipeTransition`) مع تتابع فرعي (`staggerOut 35-60ms`) وتداخل انتقال `80-110ms`.',
+        'permanent_rule_en': 'NEVER let any element vanish abruptly via `if (t < tEnd)` or fade out while dead-still. Every visual element MUST execute an authored 3-phase lifecycle via `AEMotion.elementLifecycle` / `staggerLifecycle`: (1) Easy-In/Easy-Out entrance from v=0 (`aeSnappy`), (2) living micro-drift hold (`frozen_frames == 0`), and (3) intentional exit choreography (~40% faster via `aeWhipIn` off-frame, `mask_retract` clip wipe, `recede_blur` depth recession, `contract_replace`, or `occlude_hold` under an incoming `curtainWipeTransition`) with 35-60ms child exit stagger and 80-110ms handoff overlap.',
+        'enforced_by': ['ae_motion_kit.js(elementLifecycle, staggerLifecycle, handoffOverlap)', 'render_shutter_3d.mjs', 'export_qa.py'],
+    },
+    {
         'id': 'core-organic-diverse-sfx-no-whoosh-spam',
         'date': '2026-12-25',
         'kind': 'rejected',
@@ -96,9 +107,9 @@ CORE_TASTE_ENTRIES: list[dict[str, Any]] = [
 ]
 
 CORE_ENGINE_REGISTRY: dict[str, str] = {
-    'ae_motion_kit.js': 'v2.1.0 Solved After Effects Cubic-Bezier Graph-Editor keyframe engine (aeSnappy, aeSilk, aeEasy, aeWhipIn, aeCrashOut, phrasePresence, softWashCurtain, overscan edge-to-edge curtainWipeTransition & depthZoomTransition with ZERO side bars and ZERO 50/50 ghost faces).',
+    'ae_motion_kit.js': 'v2.2.0 Solved After Effects Cubic-Bezier Graph-Editor keyframe & Complete 3-Phase Lifecycle engine (aeSnappy, aeSilk, aeEasy, aeWhipIn, aeGentleExit, aeCrashOut, elementLifecycle with 5 intentional exit modes [whip_off, mask_retract, recede_blur, contract_replace, occlude_hold], staggerLifecycle, handoffOverlap, phrasePresence, softWashCurtain, overscan edge-to-edge curtainWipeTransition & depthZoomTransition with ZERO abrupt disappearances, ZERO side bars, and ZERO 50/50 ghost faces).',
     'studio_textures.js': 'Permanent tactile surface engine (drawTexturedGround): organic cotton-linen/plaster relief, drifting studio window light gobo, hairline micro-grid, speaker backlight halo, and 35mm optical grain — bans flat solid RGB colored backgrounds.',
-    'pro_matting_engine.py': 'v2.1 4-stage Neural Ensemble Video Matting engine: RVM-ResNet50 (MPS) + Mask2Former Swin-Small COCO Panoptic + split upper-head/lower-hand motion-safe portrait gate + Outer-Perimeter Chromatic Upholstery Suppressor + DIS Optical-Flow + GuidedFilter + Dark-Hair & Closed-Form RGB Despill.',
+    'pro_matting_engine.py': 'v3.0 SOTA VFX Video Matting engine: Closed-Loop Frame-0 Self-Correcting SAM 2.1 Video (facebook/sam2.1-hiera-large) object tracking + MatAnyone (CVPR 2025) Consistent Memory Video Matting + ViTMatte (hustvl/vitmatte-base-composition-1k) Narrow-Trimap Hero Refiner + 6-Level Pyramid Border-Only Foreground Color Propagation (strictly bans legacy RVM and manual OpenCV color/luma clothing filters).',
     'voice_purifier.py': '6-stage Broadcast Studio Voice Purifier: adaptive 2048-pt STFT Wiener denoiser (3x3 smoothed) + 85Hz HPF + 315Hz dynamic de-boxiness + Arabic condenser EQ + 6.4kHz de-esser + opto leveller + downward expander + two-pass -16 LUFS stem.',
     'music_intelligence.py': 'v0.27.0 Music Selection, 10-Archetype Cultural/Persona Scoring Matrix, 6-Axis Dialogue-Pocket STFT Evaluator (penalizes clashing mid-range plucks, busy arpeggios & mid-clip dropouts), multi-candidate ElevenLabs 3-act auditioner, and frequency-selective vocal-pocket broadcast mixer (-14 LUFS).',
     'motion_smoothness_trainer.py': '40-iteration quantitative Motion Smoothness Self-Trainer optimizing optical shutter continuity (<=1.5px subframe gap), C2 jerk smoothness, zero boolean pops, phrase overlap rhythm, and 3D spring settling.',

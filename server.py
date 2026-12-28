@@ -60,7 +60,7 @@ def resolve_data_dir(env=None,config_path=None,root=None):
 DATA=resolve_data_dir(); DATA.mkdir(parents=True,exist_ok=True)
 LOCK=threading.RLock(); JOBS={}; STATUS_CACHE={}
 _BOOT_CODE_INFO=ll.compute_code_signature(ROOT)
-_BOOT_STUDIO_VERSION=str(_BOOT_CODE_INFO.get('studio_version') or '0.27.0')
+_BOOT_STUDIO_VERSION=str(_BOOT_CODE_INFO.get('studio_version') or '0.28.0')
 _BOOT_CODE_SIGNATURE=str(_BOOT_CODE_INFO.get('code_signature') or '')
 _BOOT_SERVER_MTIME=float(_BOOT_CODE_INFO.get('server_mtime') or 0.0)
 _SERVER_PID=os.getpid()

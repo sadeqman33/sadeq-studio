@@ -202,7 +202,7 @@ def main(argv=None):
     taste_add_cmd.add_argument('--rule-en',default='')
     taste_add_cmd.add_argument('--detail',default='')
     taste_add_cmd.add_argument('--enforced-by',action='append',default=[])
-    cp_cmd=sub.add_parser('cutout-pro',help='Run 4-stage Neural Ensemble Video Matting + RGB Despill + Diagnostic Sheet')
+    cp_cmd=sub.add_parser('cutout-pro',help='Run v3.0 SOTA VFX Video Matting (SAM 2.1 Video + MatAnyone + ViTMatte + Pyramid Color Unmix)')
     cp_cmd.add_argument('--input',required=True)
     cp_cmd.add_argument('--out-dir',required=True)
     cp_cmd.add_argument('--start',type=float,default=0.0)
@@ -212,6 +212,8 @@ def main(argv=None):
     cp_cmd.add_argument('--width',type=int,default=760)
     cp_cmd.add_argument('--start-number',type=int,default=1)
     cp_cmd.add_argument('--vision-matte',default=None)
+    cp_cmd.add_argument('--sam2-stride',type=int,default=3)
+    cp_cmd.add_argument('--refiner',choices=['hybrid','matanyone','vitmatte'],default='hybrid')
     cp_cmd.add_argument('--diagnostic-sheet',default=None)
     pv_cmd=sub.add_parser('purify-voice',help='Run 6-stage Broadcast Studio Voice Purifier (STFT Wiener + Arabic De-Ess + -16 LUFS)')
     pv_cmd.add_argument('--input',required=True)
@@ -546,6 +548,8 @@ def main(argv=None):
             out_width=args.width,
             start_number=args.start_number,
             vision_matte_mp4=args.vision_matte,
+            sam2_stride=args.sam2_stride,
+            refiner=args.refiner,
             diagnostic_sheet=args.diagnostic_sheet,
         )
     elif args.action=='purify-voice':

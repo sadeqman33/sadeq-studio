@@ -116,12 +116,14 @@ class MusicIntelligenceAndV27Tests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
         pm = (REPO_ROOT / "pro_matting_engine.py").read_text(encoding="utf-8")
-        self.assertIn("upholstery", pm)
-        self.assertIn("dark_hair_fringe", pm)
-        self.assertIn("gate_lower", pm)
+        self.assertIn("Sam2VideoModel", pm)
+        self.assertIn("MatAnyone", pm)
+        self.assertIn("VitMatteForImageMatting", pm)
+        self.assertIn("propagate_colors_pyramid", pm)
 
         sig = launch_local.compute_code_signature(REPO_ROOT)
-        self.assertEqual(sig["studio_version"], "0.27.0")
+        ver_tuple = tuple(int(x) for x in str(sig["studio_version"]).split(".")[:3])
+        self.assertGreaterEqual(ver_tuple, (0, 27, 0))
         self.assertIn("music_intelligence.py", stm.CORE_ENGINE_REGISTRY)
 
 

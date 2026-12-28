@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "sadeq-studio",
-  "version": "0.27.0",
+  "version": "0.28.0",
   "description": "Project-aware agent video workflow and local Arabic timeline editor by Sadeq Ammar",
   "author": {
     "name": "Sadeq Ammar"
@@ -12,7 +12,7 @@
         "displayName": "Sadeq Studio",
         "developerName": "Sadeq Ammar",
         "shortDescription": "Project-aware video workflow",
-        "longDescription": "Global Video Hub (/hub) + Live Voice-to-Timestamped-Notes Review (local MLX Whisper), Review-to-LEARNINGS auto-memory, Music Intelligence & Vocal-Pocket Scoring Engine (music_intelligence.py: 10 persona archetypes, 6-axis STFT dialogue-fit auditioner, dynamic vocal-pocket carving), Neural Ensemble Video Matting v2.1 (RVM-ResNet50 + Mask2Former + Chromatic Upholstery Trim + Dark-Hair Despill), Broadcast Studio Voice Purifier, Tactile Background Surface Texture Engine (studio_textures.js), 40-Iteration Motion Smoothness Trainer + Overscan Zero-Bar/Zero-Ghost Transitions & Adaptive 14x Optical Shutter Renderer, Three.js PBR 3D Hardware Kit, 12 built-in + Reference Gateway custom Style Packs, 7-layer Reference Reverse-Engineering, Closed-Loop Motion & Audio/SFX Parity, ElevenLabs Cinema Sound + Wyzowl 320 CC0 SFX + Earshot AI Ears, Anti-AI-Slop craft linter, Apple Silicon Split-Plane Hybrid export, automated Export QA, Stale-Server Guard & Graceful Restart, 28-tool loopback MCP server (`sadeq-studio-video`), 18 skills, and DaVinci .otio handoff.",
+        "longDescription": "Global Video Hub (/hub) + Live Voice-to-Timestamped-Notes Review (local MLX Whisper), Review-to-LEARNINGS auto-memory, SOTA VFX Video Matting v3.0 (SAM 2.1 Video + MatAnyone CVPR 2025 + ViTMatte Narrow-Trimap + 6-Level Pyramid Border-Only Color Unmixing), Music Intelligence & Vocal-Pocket Scoring Engine (music_intelligence.py: 10 persona archetypes, 6-axis STFT dialogue-fit auditioner, dynamic vocal-pocket carving), Broadcast Studio Voice Purifier, Tactile Background Surface Texture Engine (studio_textures.js), 40-Iteration Motion Smoothness Trainer + Overscan Zero-Bar/Zero-Ghost Transitions & Adaptive 14x Optical Shutter Renderer, Three.js PBR 3D Hardware Kit, 12 built-in + Reference Gateway custom Style Packs, 7-layer Reference Reverse-Engineering, Closed-Loop Motion & Audio/SFX Parity, ElevenLabs Cinema Sound + Wyzowl 320 CC0 SFX + Earshot AI Ears, Anti-AI-Slop craft linter, Apple Silicon Split-Plane Hybrid export, automated Export QA, Stale-Server Guard & Graceful Restart, 28-tool loopback MCP server (`sadeq-studio-video`), 18 skills, and DaVinci .otio handoff.",
         "category": "Productivity",
         "defaultPrompt": "سوّيلي فيديو من ذاكرة مشروعي والإحساس اللي أريده، وافتحه للتعديل اليدوي."
       }
