@@ -116,9 +116,10 @@ class ProEnginesV26Tests(unittest.TestCase):
         self.assertIn("__isTransitionWindow", rend_src)
         self.assertIn("--transition-subframes", rend_src)
 
-        # Verify plugin.json bumped cleanly to 0.26.0 and watched in launch_local
+        # Verify plugin.json is >= 0.26.0 and watched in launch_local
         sig = launch_local.compute_code_signature(REPO_ROOT)
-        self.assertEqual(sig["studio_version"], "0.26.0")
+        ver_tuple = tuple(int(x) for x in str(sig["studio_version"]).split(".")[:3])
+        self.assertGreaterEqual(ver_tuple, (0, 26, 0))
         for eng in ("pro_matting_engine.py", "voice_purifier.py", "studio_textures.js", "motion_smoothness_trainer.py"):
             self.assertIn(eng, stm.CORE_ENGINE_REGISTRY)
 

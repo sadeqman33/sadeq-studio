@@ -325,12 +325,17 @@ with mp.tasks.vision.ImageSegmenter.create_from_options(options) as segmenter:
             pan_p = None
             pan_f = None
 
-        # MediaPipe 6-class portrait & hair oracle (rejects dark close-up chair backs behind bright ghutras while keeping fine hair!)
+        # MediaPipe 6-class portrait & hair oracle:
+        #   - Upper head/chair-crest zone (y <= 0.40H): strict min(mp_allow, vis_allow) vetoes dark wooden chair backs behind white ghutras!
+        #   - Lower torso/hand zone (y >= 0.48H): motion-safe max(mp_allow, vis_allow) guarantees fast moving hands/sleeves are NEVER bitten!
         mp_im = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
         res = segmenter.segment_for_video(mp_im, int(round(idx * 1000.0 / fps)))
         cm = res.confidence_masks
         bg_prob   = cv2.resize(cm[0].numpy_view(), (W, H), interpolation=cv2.INTER_LINEAR)
         hair_prob = cv2.resize(cm[1].numpy_view(), (W, H), interpolation=cv2.INTER_LINEAR)
+        skin_prob = cv2.resize(cm[2].numpy_view(), (W, H), interpolation=cv2.INTER_LINEAR)
+        face_prob = cv2.resize(cm[3].numpy_view(), (W, H), interpolation=cv2.INTER_LINEAR)
+        cloth_prob = cv2.resize(cm[4].numpy_view(), (W, H), interpolation=cv2.INTER_LINEAR)
         mp_human  = np.clip(1.0 - bg_prob, 0.0, 1.0)
         hair_zone = cv2.GaussianBlur(
             cv2.dilate((hair_prob > 0.16).astype(np.float32), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (23, 23))),
@@ -347,7 +352,11 @@ with mp.tasks.vision.ImageSegmenter.create_from_options(options) as segmenter:
                 cv2.dilate((va_g > 0.20).astype(np.float32), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))),
                 (0, 0), 1.8,
             )
-            portrait_gate = np.maximum(np.minimum(portrait_gate, vis_allow), hair_zone)
+            y_norm = np.linspace(0.0, 1.0, H, dtype=np.float32)[:, None]
+            upper_w = np.clip((0.48 - y_norm) / 0.10, 0.0, 1.0)
+            gate_upper = np.minimum(portrait_gate, vis_allow)
+            gate_lower = np.maximum(portrait_gate, vis_allow)
+            portrait_gate = np.maximum(upper_w * gate_upper + (1.0 - upper_w) * gate_lower, hair_zone)
 
         # 2. Surgical Multi-Model Consensus Alpha Fusion:
         #    - Mask2Former Panoptic vetoes studio armchairs, sofas & white-on-white wall clouds 100%.
@@ -385,6 +394,39 @@ with mp.tasks.vision.ImageSegmenter.create_from_options(options) as segmenter:
 
             alpha = np.maximum(core_body * 0.995, edge_alpha * allowed_env * (1.0 - 0.96 * furn_hard))
             alpha *= np.clip(allowed_env * 1.15, 0.0, 1.0)
+
+            # Outer-Perimeter Non-Garment Chromatic Upholstery Suppressor:
+            # Strips grey/dark armchair upholstery triangles outside MediaPipe clothes (cloth_prob < 0.28)
+            # without EVER biting shaded folds of the speaker's own sleeve or shoulder!
+            luma_im = 0.299 * rgb_f[..., 0] + 0.587 * rgb_f[..., 1] + 0.114 * rgb_f[..., 2]
+            cmax = np.max(rgb_f, axis=2)
+            cmin = np.min(rgb_f, axis=2)
+            sat_im = (cmax - cmin) / np.maximum(cmax, 1e-4)
+            torso_roi = np.zeros((H, W), dtype=bool)
+            torso_roi[int(H * 0.55):int(H * 0.90), int(W * 0.30):int(W * 0.70)] = True
+            garment_px = torso_roi & (core_body > 0.7) & ((skin_prob + face_prob) < 0.25)
+            if int(np.sum(garment_px)) > 400:
+                garment_luma = float(np.median(luma_im[garment_px]))
+                if garment_luma > 0.58:
+                    dist_bg = cv2.distanceTransform((alpha > 0.15).astype(np.uint8), cv2.DIST_L2, 5)
+                    lateral_wing = np.zeros((H, W), dtype=bool)
+                    lateral_wing[int(H * 0.46):, :int(W * 0.26)] = True
+                    lateral_wing[int(H * 0.46):, int(W * 0.74):] = True
+                    upholstery = (
+                        lateral_wing
+                        & (dist_bg < 34.0)
+                        & (cloth_prob < 0.28)
+                        & ((skin_prob + face_prob) < 0.14)
+                        & (luma_im < (garment_luma - 0.26))
+                        & (sat_im < 0.18)
+                    )
+                    if int(np.sum(upholstery)) > 25:
+                        uph_soft = cv2.GaussianBlur(
+                            cv2.dilate(upholstery.astype(np.float32), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))),
+                            (0, 0), 2.0,
+                        )
+                        alpha *= (1.0 - 0.98 * uph_soft)
+
             f_mask_bool = pan_f > 0.5
             if idx % 8 == 0:
                 furn_scores.append(float(np.mean(alpha[f_mask_bool] > 0.20)) if np.any(f_mask_bool) else 0.0)
@@ -441,6 +483,13 @@ with mp.tasks.vision.ImageSegmenter.create_from_options(options) as segmenter:
             eroded_core = cv2.GaussianBlur(eroded_core, (0, 0), 1.5)[..., None]
             despill_mask = (1.0 - eroded_core) * despill_strength
             fg_clean = np.clip(rgb_f * (1.0 - despill_mask) + F_est * despill_mask, 0.0, 1.0)
+
+            # Dark-Hair Sheer Fringe Despill (eliminates warm/brown studio wall glow on dark curls over light grounds!)
+            f_in_luma = 0.299 * F_in[..., 0] + 0.587 * F_in[..., 1] + 0.114 * F_in[..., 2]
+            dark_hair_fringe = (hair_zone > 0.25) & (f_in_luma < 0.26) & (alpha > 0.04) & (alpha < 0.78)
+            if np.any(dark_hair_fringe):
+                dh3 = dark_hair_fringe[..., None]
+                fg_clean = np.where(dh3, np.minimum(0.14 * fg_clean + 0.86 * F_in, F_in + 0.06), fg_clean)
 
             if idx % 10 == 0:
                 ring = (alpha > 0.12) & (alpha < 0.88)

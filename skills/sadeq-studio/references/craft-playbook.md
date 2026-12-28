@@ -225,6 +225,25 @@ Upgraded directly from Sadeq Ammar's production review to permanently eliminate 
 5. **Clean Code-Only GitHub Sync (`sadeqman33/sadeq-studio`):**
    - After core engine upgrades + passing tests + hot-sync, push clean code-only updates to `origin main` while strictly excluding `.env`, models, footage, transcripts, project data, and renders.
 
+---
+
+## 12. Intelligent Music Selection, Vocal-Pocket Scoring & Zero-Bar/Zero-Ghost Transitions (`v0.27.0`)
+
+Upgraded directly from Sadeq Ammar's music & visual critique to eliminate clashing background tracks, uncovered transition side bars, 50/50 ghost faces, and floating ungrounded 3D elements:
+
+1. **Persona-Aware Multi-Candidate Music Auditioning (`music_intelligence.py` / `workflow.py music-select` & `music-audit`):**
+   - **NEVER** blindly attach the first generated music prompt under spoken dialogue.
+   - Classify the speaker/topic into the **10-Archetype Music Matrix** (`islamic_zuhd_scholar`, `psychology_wisdom_podcast`, `luxury_architectural_tour`, `tech_3d_product_keynote`, `investigative_political_doc`, etc.):
+     - **Islamic Scholars / Spiritual Reflections (`islamic_zuhd_scholar`):** Strictly ban plucked oud/guitar solo riffs, beats, and drums; use warm reverberant vocal-air / deep bowed sub-cello & dark harmonic pad leaving `500–3200 Hz` open for voice.
+     - **Wisdom / Psychology Podcasts (`psychology_wisdom_podcast`):** Strictly ban mechanical 16th-note high-register piano arpeggio loops and abrupt mid-sentence energy drops; use sparse dark low-register felt piano + warm solo cello swelling gently into the emotional realization.
+   - Audition multiple candidates (including section-timed ElevenLabs `music_v1` `composition_plan` + `music_v2_5` instrumental prompts), score every candidate across 6 objective STFT + Earshot axes (`speech_pocket_safety`, `calm_texture_score`, `continuity_no_dropout_score`, `arc_climax_alignment_score`, `warmth_balance_score`, `earshot_realness_score`), listen directly to the winner, and mix with **Dynamic Vocal-Pocket Spectral Carving** (`-4.2..-4.6 dB @ 1.15–1.2 kHz` + smooth sidechain ducking).
+2. **Overscanned Zero-Bar / Zero-Ghost Transitions (`ae_motion_kit.js` v2.1):**
+   - **BANNED:** Shifting a `1.0x` canvas over bare background (creates ugly dark vertical side bars), 50/50 semi-transparent ghost overlays across speakers' faces, doubled persistent headers, and hard `ctx.arc` circular color discs peeking behind a speaker's head.
+   - **MANDATORY:** Use `AEMotion.curtainWipeTransition` (100% edge-to-edge overscanned RTL architectural wipe with soft shadow/gold bevel) or `AEMotion.depthZoomTransition` (both layers `>= 1.00x` scale at all times), draw persistent brand marks/corner rules **ONCE on a persistent top HUD layer**, and use `AEMotion.softWashCurtain` (wide diagonal feathered sunlit wash) for intra-scene color shifts.
+3. **Cohesive Grounded 3D & Motion-Safe Matting (`pro_matting_engine.py` v2.1):**
+   - Never paste floating ungrounded 3D bars over a 2D photograph or float random 3D spheres next to a speaker's ear; keep 3D props in unified shadow-receiving stages with generous `>= 80px` horizontal margins.
+   - Use split upper-head (`min`) vs lower-hand (`max`) portrait gating so fast moving hands are never bitten, plus outer-perimeter chromatic upholstery suppression to remove grey sofa/armchair triangles touching white sleeves, and dark-hair sheer fringe despill.
+
 
 
 

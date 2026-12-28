@@ -60,7 +60,7 @@ def resolve_data_dir(env=None,config_path=None,root=None):
 DATA=resolve_data_dir(); DATA.mkdir(parents=True,exist_ok=True)
 LOCK=threading.RLock(); JOBS={}; STATUS_CACHE={}
 _BOOT_CODE_INFO=ll.compute_code_signature(ROOT)
-_BOOT_STUDIO_VERSION=str(_BOOT_CODE_INFO.get('studio_version') or '0.26.0')
+_BOOT_STUDIO_VERSION=str(_BOOT_CODE_INFO.get('studio_version') or '0.27.0')
 _BOOT_CODE_SIGNATURE=str(_BOOT_CODE_INFO.get('code_signature') or '')
 _BOOT_SERVER_MTIME=float(_BOOT_CODE_INFO.get('server_mtime') or 0.0)
 _SERVER_PID=os.getpid()
@@ -3173,6 +3173,9 @@ class H(BaseHTTPRequestHandler):
             if path=='/api/taste-memory':
                 import studio_taste_memory as _stm
                 return self.send_json({'ok':True,'taste_memory':_stm.load_taste_memory(DATA),'summary':_stm.compact_prompt_summary(DATA)})
+            if path=='/api/music-intelligence':
+                import music_intelligence as _mi
+                return self.send_json({'ok':True,'archetypes':list(_mi.MUSIC_ARCHETYPES.values()),'count':len(_mi.MUSIC_ARCHETYPES)})
             if path=='/api/hub': return self.send_json(hub_snapshot_request(q))
             if len(parts)==4 and parts[0]=='hub-thumb' and parts[3].endswith('.jpg'):
                 p=project(parts[1]); wid_t=parts[2]; ver_t=parts[3][:-4]
@@ -3331,6 +3334,20 @@ class H(BaseHTTPRequestHandler):
                 ))
             if path=='/api/export-qa':
                 return self.send_json(export_qa_request(d))
+            if path=='/api/music-intelligence':
+                import music_intelligence as _mi
+                mode=str(d.get('mode') or 'classify').strip().lower()
+                if mode=='audit':
+                    return self.send_json(_mi.evaluate_music_for_dialogue(
+                        d.get('music_path') or '',
+                        duration_sec=float(d.get('duration_sec') or 15.0),
+                        climax_sec=float(d['climax_sec']) if d.get('climax_sec') is not None else None,
+                        archetype_id=str(d.get('archetype_id') or 'psychology_wisdom_podcast'),
+                        run_earshot=bool(d.get('run_earshot',False)),
+                    ))
+                arch=_mi.classify_music_archetype(str(d.get('brief') or ''),str(d.get('transcript') or ''),str(d.get('style_pack_id') or ''))
+                plan=_mi.build_score_candidates_spec(arch['id'],duration_sec=float(d.get('duration_sec') or 15.0),climax_sec=float(d['climax_sec']) if d.get('climax_sec') is not None else None)
+                return self.send_json({'ok':True,'archetype':arch,'plan':plan})
             if path=='/api/audit-transcript':
                 return self.send_json(audit_transcript_request(d))
             if path=='/api/elevenlabs/tts':

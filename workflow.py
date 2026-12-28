@@ -220,6 +220,22 @@ def main(argv=None):
     ts_cmd=sub.add_parser('train-smoothness',help='Run N-iteration Motion Smoothness Self-Trainer & save winning motion genome')
     ts_cmd.add_argument('--iterations',type=int,default=40)
     ts_cmd.add_argument('--no-save',action='store_true')
+    ms_cmd=sub.add_parser('music-select',help='Classify, audition and select the #1 dialogue-safe film score')
+    ms_cmd.add_argument('--brief',required=True)
+    ms_cmd.add_argument('--duration',type=float,required=True)
+    ms_cmd.add_argument('--climax',type=float,default=None)
+    ms_cmd.add_argument('--archetype',default=None)
+    ms_cmd.add_argument('--tag',default='score')
+    ms_cmd.add_argument('--existing',action='append',default=[])
+    ms_cmd.add_argument('--generate',type=int,default=2)
+    ms_cmd.add_argument('--no-plan',action='store_true')
+    ms_cmd.add_argument('--no-earshot',action='store_true')
+    ma_cmd=sub.add_parser('music-audit',help='Audit any music track across 6 dialogue-compatibility & musicality metrics')
+    ma_cmd.add_argument('--music',required=True)
+    ma_cmd.add_argument('--duration',type=float,default=15.0)
+    ma_cmd.add_argument('--climax',type=float,default=None)
+    ma_cmd.add_argument('--archetype',default='psychology_wisdom_podcast')
+    ma_cmd.add_argument('--no-earshot',action='store_true')
     ears_cmd=sub.add_parser('audio-ears')
     ears_cmd.add_argument('media',nargs='?',type=Path,default=None)
     ears_cmd.add_argument('--mode',choices=['full','describe','realness','critique','timeline','match','ab','status'],default='full')
@@ -538,6 +554,28 @@ def main(argv=None):
     elif args.action=='train-smoothness':
         import motion_smoothness_trainer as mst
         result=mst.run_smoothness_training(iterations=args.iterations,save_report=not bool(args.no_save))
+    elif args.action=='music-select':
+        import music_intelligence as mi
+        result=mi.audition_and_select_music(
+            brief_text=args.brief,
+            duration_sec=args.duration,
+            climax_sec=args.climax,
+            archetype_id=args.archetype,
+            existing_candidates=args.existing or None,
+            generate_count=args.generate,
+            use_composition_plan=not bool(args.no_plan),
+            tag=args.tag,
+            run_earshot=not bool(args.no_earshot),
+        )
+    elif args.action=='music-audit':
+        import music_intelligence as mi
+        result=mi.evaluate_music_for_dialogue(
+            args.music,
+            duration_sec=args.duration,
+            climax_sec=args.climax,
+            archetype_id=args.archetype,
+            run_earshot=not bool(args.no_earshot),
+        )
     elif args.action=='audio-ears':
         import sound_design_engine as sde
         if args.mode=='status':

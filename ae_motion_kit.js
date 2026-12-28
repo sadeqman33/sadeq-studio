@@ -1,14 +1,17 @@
 /**
- * Sadeq Studio v0.26.0 — After Effects Graph-Editor Keyframe & Cubic-Bezier Motion Engine (v2).
+ * Sadeq Studio v0.27.0 — After Effects Graph-Editor Keyframe & Cubic-Bezier Motion Engine (v2.1).
  *
- * Strictly bans instant-start power-out ramps, jittery cosine bounces, violent 5-copy ghosting
- * full-screen slams, and 1-frame boolean `if (t < X)` text/background pops.
+ * Strictly bans instant-start power-out ramps, jittery cosine springs, violent 5-copy ghosting
+ * full-screen slams, uncovered dark side bars during transitions, 50/50 ghost face dissolves,
+ * circular head-halo color pops, and 1-frame boolean `if (t < X)` text/background snaps.
  *
  * Includes 40-iteration Smoothness-Trained choreography helpers:
  *   - `kf(t, keys)` supporting BOTH `{ t, v, ease }` objects AND `[t, v, ease]` tuples
  *   - `phrasePresence(t, tIn, tOut, opts)` for overlapping silky Arabic phrase entrances/exits
- *   - `colorCurtain(t, tSwitch, dur)` for smooth textured intra-scene color floods
- *   - `parallaxTransition(t, tStart, dur)` for 0.42s aeSilk zero-ghost depth handoffs
+ *   - `colorCurtain(t, tSwitch, dur)` & `softWashCurtain(t, tSwitch, dur)` for full-width diagonal silk washes
+ *   - `curtainWipeTransition(t, tStart, dur)` for 100% edge-to-edge overscanned RTL architectural wipes (ZERO side bars / ZERO ghost faces!)
+ *   - `depthZoomTransition(t, tStart, dur)` for overscanned camera push-through transitions
+ *   - `parallaxTransition(t, tStart, dur)` (overscan-safe compatibility helper)
  */
 (function (global) {
   'use strict';
@@ -156,8 +159,64 @@
   }
 
   /**
-   * 40x Smoothness-Trained Overlapping Depth/Parallax Scene Transition (0.42s aeSilk).
-   * Replaces violent 0.18s 1080px ghost-stamping whips with liquid cinema camera parallax!
+   * Soft full-width diagonal sunlit silk wash progress (BANS circular `ctx.arc` head-halo pops!).
+   */
+  function softWashCurtain(t, tSwitch, dur) {
+    const d = dur !== undefined ? dur : 0.40;
+    const u = clamp((t - tSwitch) / Math.max(0.06, d), 0, 1);
+    const p = EASE.aeSilk(u);
+    return { u, p, featherPx: 340, sweepPos: lerp(-0.25, 1.25, p) };
+  }
+
+  /**
+   * 100% Edge-to-Edge Overscanned RTL Architectural Curtain Wipe (`0.36s aeSilk`).
+   * Guarantees ZERO uncovered dark vertical bars and ZERO 50/50 ghost face double-exposures!
+   * Outgoing frame pushes subtly left at `1.06x` overscan; incoming frame wipes right-to-left
+   * inside a clipped viewport with soft shadow bevel and subtle `1.05 -> 1.00` settle.
+   */
+  function curtainWipeTransition(t, tStart, dur) {
+    const d = dur !== undefined ? dur : 0.36;
+    const u = clamp((t - tStart) / Math.max(0.08, d), 0, 1);
+    const p = EASE.aeSilk(u);
+    return {
+      u,
+      p,
+      // Outgoing stays >= 1.06x scaled while shifting only -32px max -> 100% edge-to-edge coverage!
+      outScale: lerp(1.0, 1.06, p),
+      outX: -lerp(0, 30, p),
+      outDim: lerp(0.0, 0.24, p),
+      // Incoming wipes cleanly right-to-left (Arabic RTL natural flow) with subtle overscan settle
+      wipeX: lerp(1.0, 0.0, p),
+      inScale: lerp(1.055, 1.0, p),
+      inX: lerp(28, 0, p),
+      edgeShadowPx: 54,
+    };
+  }
+
+  /**
+   * Overscanned Cinema Camera Depth Push Transition (`0.34s aeSilk`).
+   * Both layers remain scale >= 1.00 so ZERO empty edge bar can ever appear; crossfade is
+   * tightly focused in the fast optical-blur middle inflection (`u = 0.30..0.70`).
+   */
+  function depthZoomTransition(t, tStart, dur) {
+    const d = dur !== undefined ? dur : 0.34;
+    const u = clamp((t - tStart) / Math.max(0.08, d), 0, 1);
+    const p = EASE.aeSilk(u);
+    const cross = EASE.aeSilk(clamp((u - 0.30) / 0.40, 0, 1));
+    const blurPeak = Math.sin(u * Math.PI) * 4.5;
+    return {
+      u,
+      p,
+      outScale: lerp(1.0, 1.15, p),
+      outAlpha: 1.0 - cross,
+      inScale: lerp(1.08, 1.0, p),
+      inAlpha: cross,
+      blurPx: blurPeak,
+    };
+  }
+
+  /**
+   * 40x Smoothness-Trained Overlapping Depth/Parallax Scene Transition (overscan-safe).
    */
   function parallaxTransition(t, tStart, dur) {
     const d = dur !== undefined ? dur : 0.42;
@@ -186,7 +245,10 @@
     kf,
     phrasePresence,
     colorCurtain,
+    softWashCurtain,
+    curtainWipeTransition,
+    depthZoomTransition,
     parallaxTransition,
-    version: '2.0.0',
+    version: '2.1.0',
   };
 })(typeof window !== 'undefined' ? window : globalThis);
