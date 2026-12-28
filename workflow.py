@@ -85,6 +85,10 @@ def _add_wait_flags(cmd):
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--url',default='http://127.0.0.1:8794');sub=parser.add_subparsers(dest='action',required=True)
     sub.add_parser('projects')
+    sub.add_parser('health')
+    rs_cmd=sub.add_parser('restart-server')
+    rs_cmd.add_argument('--port',type=int,default=None)
+    rs_cmd.add_argument('--force',action='store_true')
     sub.add_parser('motion-bank')
     sub.add_parser('voice-status')
     sp_cmd=sub.add_parser('style-packs');sp_cmd.add_argument('--project',default='')
@@ -137,22 +141,93 @@ def main(argv=None):
     vp_cmd.add_argument('--fps',type=float,default=10.0)
     vp_cmd.add_argument('--frames',type=int,default=8)
     hub_cmd=sub.add_parser('hub')
-    hub_cmd.add_argument('--status',choices=['all','needs_review','in_progress','pending_send','ready','complete'],default='all')
+    hub_cmd.add_argument('--status',choices=['all','needs_review','in_progress','approved','rejected','archived','pending_send','ready','complete'],default='all')
     hub_cmd.add_argument('--project',default='')
     hub_cmd.add_argument('--query','-q',default='')
     ss_cmd=sub.add_parser('set-status')
     ss_cmd.add_argument('--project',required=True)
     ss_cmd.add_argument('--work',default=None)
-    ss_cmd.add_argument('--status',choices=['in_progress','needs_review','ready','complete'],default=None)
+    ss_cmd.add_argument('--status',choices=['in_progress','needs_review','approved','rejected','ready','complete'],default=None)
     ss_cmd.add_argument('--chat-url',default=None)
     ss_cmd.add_argument('--chat-label',default=None)
     ss_cmd.add_argument('--chat-tool',default=None)
     ss_cmd.add_argument('--chat-id',default=None)
+    sub.add_parser('drive-status')
+    dset_cmd=sub.add_parser('drive-setup')
+    dset_cmd.add_argument('--project',default='')
+    dset_cmd.add_argument('--path',default='')
+    dset_cmd.add_argument('--label',default=None)
+    dset_cmd.add_argument('--clear-override',action='store_true')
+    dset_cmd.add_argument('--no-create',action='store_true')
+    darch_cmd=sub.add_parser('drive-archive')
+    darch_cmd.add_argument('--project',default='')
+    darch_cmd.add_argument('--work',default='')
+    darch_cmd.add_argument('--version',default=None)
+    darch_cmd.add_argument('--approved',action='store_true')
+    darch_cmd.add_argument('--clean-local',action='store_true')
+    dec_cmd=sub.add_parser('decide')
+    dec_cmd.add_argument('--project',required=True)
+    dec_cmd.add_argument('--work',default=None)
+    dec_cmd.add_argument('--decision',choices=['approve','reject','clear'],required=True)
+    dec_cmd.add_argument('--reason',default=None)
+    dec_cmd.add_argument('--archive',action='store_true')
+    dec_cmd.add_argument('--clean-local',action='store_true')
+    delw_cmd=sub.add_parser('delete-work')
+    delw_cmd.add_argument('--project',required=True)
+    delw_cmd.add_argument('--work',required=True)
+    delw_cmd.add_argument('--confirm',action='store_true')
     eqa_cmd=sub.add_parser('export-qa')
     eqa_cmd.add_argument('--project',default='')
     eqa_cmd.add_argument('--work',default=None)
     eqa_cmd.add_argument('--version',default=None)
     eqa_cmd.add_argument('--mp4',type=Path,default=None)
+    sfx_cmd=sub.add_parser('sfx-search')
+    sfx_cmd.add_argument('query',help='Visual moment or SFX description in Arabic or English')
+    sfx_cmd.add_argument('--category',default=None)
+    sfx_cmd.add_argument('--text-animation',default=None,choices=['typewriter','pen_write','split_reveal','mask_rise','word_stagger','focus_expand','editorial_anchor','book_plate','whisper_hold'])
+    sfx_cmd.add_argument('--duration',type=float,default=None)
+    sfx_cmd.add_argument('--under-vo',action='store_true')
+    sfx_cmd.add_argument('--avoid',action='append',default=[])
+    sfx_cmd.add_argument('--library',choices=['all','editorial','wyzowl','studio-v3'],default='all')
+    sfx_cmd.add_argument('--limit',type=int,default=6)
+    sfx_build_cmd=sub.add_parser('sfx-build-editorial')
+    sfx_build_cmd.add_argument('--force',action='store_true')
+    taste_show_cmd=sub.add_parser('taste-show')
+    taste_show_cmd.add_argument('--summary',action='store_true')
+    taste_add_cmd=sub.add_parser('taste-add')
+    taste_add_cmd.add_argument('--kind',choices=['rejected','approved','preference'],required=True)
+    taste_add_cmd.add_argument('--category',required=True)
+    taste_add_cmd.add_argument('--quote',required=True)
+    taste_add_cmd.add_argument('--rule',required=True)
+    taste_add_cmd.add_argument('--rule-en',default='')
+    taste_add_cmd.add_argument('--detail',default='')
+    taste_add_cmd.add_argument('--enforced-by',action='append',default=[])
+    cp_cmd=sub.add_parser('cutout-pro',help='Run 4-stage Neural Ensemble Video Matting + RGB Despill + Diagnostic Sheet')
+    cp_cmd.add_argument('--input',required=True)
+    cp_cmd.add_argument('--out-dir',required=True)
+    cp_cmd.add_argument('--start',type=float,default=0.0)
+    cp_cmd.add_argument('--duration',type=float,default=2.0)
+    cp_cmd.add_argument('--fps',type=float,default=60.0)
+    cp_cmd.add_argument('--crop',default=None,help='w:h:x:y')
+    cp_cmd.add_argument('--width',type=int,default=760)
+    cp_cmd.add_argument('--start-number',type=int,default=1)
+    cp_cmd.add_argument('--vision-matte',default=None)
+    cp_cmd.add_argument('--diagnostic-sheet',default=None)
+    pv_cmd=sub.add_parser('purify-voice',help='Run 6-stage Broadcast Studio Voice Purifier (STFT Wiener + Arabic De-Ess + -16 LUFS)')
+    pv_cmd.add_argument('--input',required=True)
+    pv_cmd.add_argument('--output',required=True)
+    pv_cmd.add_argument('--lufs',type=float,default=-16.0)
+    ts_cmd=sub.add_parser('train-smoothness',help='Run N-iteration Motion Smoothness Self-Trainer & save winning motion genome')
+    ts_cmd.add_argument('--iterations',type=int,default=40)
+    ts_cmd.add_argument('--no-save',action='store_true')
+    ears_cmd=sub.add_parser('audio-ears')
+    ears_cmd.add_argument('media',nargs='?',type=Path,default=None)
+    ears_cmd.add_argument('--mode',choices=['full','describe','realness','critique','timeline','match','ab','status'],default='full')
+    ears_cmd.add_argument('--video',type=Path,default=None)
+    ears_cmd.add_argument('--query',default=None)
+    ears_cmd.add_argument('--alt',action='append',default=[])
+    ears_cmd.add_argument('--compare',type=Path,default=None)
+    ears_cmd.add_argument('--sheet',type=Path,default=None)
     for name in ['context','assets','search-media','status','analyze','voice-script','voice-generate','export','works','open-work','new-work','speech-picks','cutout','import-image','import-video','transcribe','caption-suggest','preflight-sheet','vision-matte','review-url','review-notes','resolve-notes','audit-transcript']:
         cmd=sub.add_parser(name);cmd.add_argument('--project',required=True)
         if name in ['context','analyze']:cmd.add_argument('--asset',action='append',default=[])
@@ -185,6 +260,16 @@ def main(argv=None):
     submit=sub.add_parser('submit');submit.add_argument('--plan-file',type=Path,required=True);submit.add_argument('--render',action='store_true');submit.add_argument('--renderer',choices=['basic','hybrid','remotion','hyperframes'],default=None);_add_wait_flags(submit)
     args=parser.parse_args(argv);client=StudioClient(args.url)
     if args.action=='voice-status':result=client.call('/api/voicestudio')
+    elif args.action=='health':
+        import launch_local as ll
+        result=ll.probe_server_health(client.url,include_jobs=True)
+    elif args.action=='restart-server':
+        import launch_local as ll
+        port=args.port or (urlparse(client.url).port or 8794)
+        result=ll.restart_studio_server(port=port,force=bool(args.force))
+        if not result.get('ok'):
+            print(json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False))
+            sys.exit(2 if result.get('blocked') else 1)
     elif args.action=='projects':result=client.call('/api/projects')
     elif args.action=='motion-bank':result=client.call('/api/motion-bank')
     elif args.action=='fonts':
@@ -352,6 +437,47 @@ def main(argv=None):
         if sc_obj: payload['source_chat']=sc_obj
         if not payload: raise ValueError('حدد --status أو بيانات --chat-* للتحديث')
         result=client.call(f'/api/review/{pid}/{wid}/status',payload)
+    elif args.action=='drive-status':
+        result=client.call('/api/drive/status')
+    elif args.action=='drive-setup':
+        payload={'create_folders':not bool(args.no_create)}
+        if args.project:
+            payload['project_id']=client.resolve(args.project)['id']
+        if args.path:
+            payload['relative_path']=args.path
+        if args.label is not None:
+            payload['label']=args.label
+        if args.clear_override:
+            payload['clear_override']=True
+        result=client.call('/api/drive/setup',payload,timeout=120)
+    elif args.action=='drive-archive':
+        payload={'clean_local':bool(args.clean_local)}
+        if args.approved:
+            payload['mode']='approved'
+            if args.project: payload['project_id']=client.resolve(args.project)['id']
+        else:
+            if not args.project: raise ValueError('حدد --project أو استخدم --approved للأرشفة الجماعية')
+            pid=client.resolve(args.project)['id']
+            wid=args.work or client.call('/api/project/'+pid)['project'].get('active_work_id')
+            if not wid: raise ValueError('حدد --work للفيديو المطلوب أرشفته')
+            payload.update({'mode':'single','project_id':pid,'work_id':wid})
+            if args.version: payload['export_version']=args.version
+        result=client.call('/api/drive/archive',payload,timeout=600)
+    elif args.action=='decide':
+        pid=client.resolve(args.project)['id']
+        wid=args.work or client.call('/api/project/'+pid)['project'].get('active_work_id')
+        if not wid: raise ValueError('ماكو فيديو مفتوح بهالمشروع؛ حدد --work')
+        payload={
+            'decision':args.decision,
+            'archive_to_drive':bool(args.archive),
+            'clean_local':bool(args.clean_local),
+        }
+        if args.reason is not None: payload['reason']=args.reason
+        result=client.call(f'/api/review/{pid}/{wid}/decision',payload,timeout=600)
+    elif args.action=='delete-work':
+        if not args.confirm: raise ValueError('أضف --confirm لتأكيد الحذف السريع')
+        pid=client.resolve(args.project)['id']
+        result=client.call('/api/work/delete',{'project_id':pid,'work_id':args.work,'confirm':True})
     elif args.action=='export-qa':
         payload={}
         if args.project:
@@ -362,6 +488,72 @@ def main(argv=None):
         if not payload:
             raise ValueError('حدد --project أو --mp4')
         result=client.call('/api/export-qa',payload,timeout=180)
+    elif args.action=='sfx-search':
+        import sound_design_engine as sde
+        result=sde.choose_sfx_for_moment(
+            args.query,
+            category=args.category,
+            duration_sec=args.duration,
+            under_voiceover=bool(args.under_vo),
+            avoid_terms=args.avoid or None,
+            library=args.library,
+            limit=args.limit,
+            text_animation=args.text_animation,
+        )
+    elif args.action=='sfx-build-editorial':
+        import sound_design_engine as sde
+        result=sde.ensure_editorial_sfx_pack(force_regenerate=bool(args.force))
+    elif args.action=='taste-show':
+        import studio_taste_memory as stm
+        result=stm.compact_prompt_summary() if args.summary else stm.load_taste_memory()
+    elif args.action=='taste-add':
+        import studio_taste_memory as stm
+        result=stm.record_feedback(
+            kind=args.kind,
+            category=args.category,
+            quote_ar=args.quote,
+            rule_ar=args.rule,
+            rule_en=args.rule_en,
+            detail=args.detail,
+            enforced_by=args.enforced_by or [],
+        )
+    elif args.action=='cutout-pro':
+        import pro_matting_engine as pme
+        crop=tuple(int(v) for v in args.crop.split(':')) if args.crop else None
+        result=pme.extract_pro_live_cutout(
+            args.input,
+            args.out_dir,
+            start_sec=args.start,
+            duration_sec=args.duration,
+            fps=args.fps,
+            crop=crop,
+            out_width=args.width,
+            start_number=args.start_number,
+            vision_matte_mp4=args.vision_matte,
+            diagnostic_sheet=args.diagnostic_sheet,
+        )
+    elif args.action=='purify-voice':
+        import voice_purifier as vp
+        result=vp.purify_voice_file(args.input,args.output,target_lufs=args.lufs)
+    elif args.action=='train-smoothness':
+        import motion_smoothness_trainer as mst
+        result=mst.run_smoothness_training(iterations=args.iterations,save_report=not bool(args.no_save))
+    elif args.action=='audio-ears':
+        import sound_design_engine as sde
+        if args.mode=='status':
+            result=sde.earshot_status()
+        else:
+            if not args.media:
+                raise ValueError('حدد مسار ملف الصوت أو الفيديو للفحص (أو استخدم --mode status)')
+            result=sde.audit_audio_with_ears(
+                args.media,
+                mode=args.mode,
+                video_path=args.video,
+                query=args.query,
+                alts=args.alt or None,
+                compare_path=args.compare,
+                sheet_out_path=args.sheet,
+            )
     elif args.action=='submit':
         plan=json.loads(args.plan_file.read_text());result=client.call('/api/agent-plan',plan)
         if args.render:

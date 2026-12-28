@@ -22,8 +22,36 @@ const __dirname = path.dirname(__filename);
 export const DEFAULT_VOICE_ID = "JBFqnCBsd6RMkjVDRZzb"; // George (pre-made)
 export const DEFAULT_TTS_MODEL = "eleven_v4";
 export const DEFAULT_SFX_MODEL = "eleven_text_to_sound_v3";
+export const DEFAULT_MUSIC_MODEL = "music_v2_5";
 export const DEFAULT_OUTPUT_FORMAT = "mp3_44100_128";
+export const DEFAULT_SFX_HQ_OUTPUT_FORMAT = "wav_48000";
+export const DEFAULT_MUSIC_OUTPUT_FORMAT = "mp3_48000_192";
 export const HOSTED_MCP_URL = "https://api.us.elevenlabs.io/v1/mcp";
+
+export const SUPPORTED_SFX_OUTPUT_FORMATS = [
+  "wav_48000",
+  "wav_44100",
+  "pcm_48000",
+  "pcm_44100",
+  "mp3_44100_192",
+  "mp3_44100_128",
+  "opus_48000_192",
+  "opus_48000_128",
+];
+
+export const SUPPORTED_MUSIC_OUTPUT_FORMATS = [
+  "auto",
+  "mp3_48000_320",
+  "mp3_48000_240",
+  "mp3_48000_192",
+  "mp3_48000_128",
+  "mp3_44100_192",
+  "mp3_44100_128",
+  "pcm_48000",
+  "pcm_44100",
+  "opus_48000_192",
+  "opus_48000_128",
+];
 
 const KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -172,13 +200,75 @@ export async function createElevenLabsClient() {
   return new ElevenLabsClient();
 }
 
-async function writeAudioStreamToFile(audioStream, outPath) {
+function buildPcmWavHeader(dataByteLength, sampleRate, channels = 2, bitsPerSample = 16) {
+  const header = Buffer.alloc(44);
+  const blockAlign = channels * (bitsPerSample / 8);
+  const byteRate = sampleRate * blockAlign;
+  header.write("RIFF", 0, "ascii");
+  header.writeUInt32LE(36 + dataByteLength, 4);
+  header.write("WAVE", 8, "ascii");
+  header.write("fmt ", 12, "ascii");
+  header.writeUInt32LE(16, 16); // PCM fmt chunk size
+  header.writeUInt16LE(1, 20); // AudioFormat = 1 (PCM)
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write("data", 36, "ascii");
+  header.writeUInt32LE(dataByteLength, 40);
+  return header;
+}
+
+function parsePcmSampleRate(outputFormat) {
+  const m = /^pcm_(\d{4,6})$/.exec(String(outputFormat || "").trim().toLowerCase());
+  return m ? Number(m[1]) : null;
+}
+
+async function collectAudioBuffer(audioStream) {
+  if (Buffer.isBuffer(audioStream)) return audioStream;
+  if (audioStream instanceof Uint8Array) return Buffer.from(audioStream);
+  const chunks = [];
+  if (audioStream && typeof audioStream.getReader === "function") {
+    const reader = audioStream.getReader();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.length) chunks.push(Buffer.from(value));
+    }
+    return Buffer.concat(chunks);
+  }
+  if (audioStream && typeof audioStream[Symbol.asyncIterator] === "function") {
+    for await (const chunk of audioStream) {
+      if (chunk && chunk.length) chunks.push(Buffer.from(chunk));
+    }
+    return Buffer.concat(chunks);
+  }
+  throw new Error("Unexpected audio stream type returned by ElevenLabs SDK");
+}
+
+async function writeAudioStreamToFile(audioStream, outPath, { outputFormat = "", pcmChannels = 2 } = {}) {
   const target = path.resolve(outPath);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   const tmpPath = `${target}.${process.pid}.${Date.now()}.tmp`;
 
   try {
-    if (audioStream instanceof Uint8Array || Buffer.isBuffer(audioStream)) {
+    const pcmRate = parsePcmSampleRate(outputFormat);
+    const shouldWrapPcm = Boolean(pcmRate && target.toLowerCase().endsWith(".wav"));
+
+    if (shouldWrapPcm) {
+      const rawBuf = await collectAudioBuffer(audioStream);
+      if (!rawBuf.length) {
+        throw new Error("ElevenLabs returned an empty audio stream");
+      }
+      const alreadyWav = rawBuf.length >= 12 && rawBuf.slice(0, 4).toString("ascii") === "RIFF";
+      if (alreadyWav) {
+        fs.writeFileSync(tmpPath, rawBuf);
+      } else {
+        const header = buildPcmWavHeader(rawBuf.length, pcmRate, pcmChannels, 16);
+        fs.writeFileSync(tmpPath, Buffer.concat([header, rawBuf]));
+      }
+    } else if (audioStream instanceof Uint8Array || Buffer.isBuffer(audioStream)) {
       fs.writeFileSync(tmpPath, audioStream);
     } else if (audioStream && typeof audioStream.getReader === "function") {
       // Web ReadableStream returned by @elevenlabs/elevenlabs-js convert()
@@ -213,10 +303,15 @@ export async function getStatus() {
   loadEnvFile();
   const meta = getSdkPackageMeta();
   let sdkAvailable = false;
+  let musicSupported = false;
   let sdkError = null;
   try {
     const mod = await getSdkModule();
     sdkAvailable = typeof mod?.ElevenLabsClient === "function";
+    if (sdkAvailable) {
+      const desc = Object.getOwnPropertyDescriptor(mod.ElevenLabsClient.prototype, "music");
+      musicSupported = Boolean(desc && typeof desc.get === "function");
+    }
   } catch (err) {
     sdkAvailable = false;
     sdkError = sanitizeText(err?.message || String(err));
@@ -228,12 +323,16 @@ export async function getStatus() {
     provider: "ElevenLabs",
     configured,
     sdk_available: sdkAvailable,
+    music_supported: musicSupported,
     sdk_package: meta.name,
     sdk_version: meta.version,
     default_voice_id: DEFAULT_VOICE_ID,
     default_tts_model: DEFAULT_TTS_MODEL,
     default_sfx_model: DEFAULT_SFX_MODEL,
+    default_music_model: DEFAULT_MUSIC_MODEL,
     default_output_format: DEFAULT_OUTPUT_FORMAT,
+    default_sfx_hq_format: DEFAULT_SFX_HQ_OUTPUT_FORMAT,
+    default_music_output_format: DEFAULT_MUSIC_OUTPUT_FORMAT,
     mcp_url: HOSTED_MCP_URL,
     ...(sdkError ? { sdk_error: sdkError } : {}),
   };
@@ -334,7 +433,7 @@ export async function generateVoiceover(params) {
 
   const client = await createElevenLabsClient();
   const audio = await client.textToSpeech.convert(voiceId, requestOpts);
-  const bytes = await writeAudioStreamToFile(audio, outPath);
+  const bytes = await writeAudioStreamToFile(audio, outPath, { outputFormat, pcmChannels: 1 });
 
   return {
     ok: true,
@@ -349,6 +448,24 @@ export async function generateVoiceover(params) {
   };
 }
 
+function isFormatTierError(err) {
+  const status = err?.statusCode;
+  if (status === 402 || status === 403 || status === 422) {
+    const msg = String(err?.message || "").toLowerCase();
+    return (
+      msg.includes("output_format") ||
+      msg.includes("format") ||
+      msg.includes("tier") ||
+      msg.includes("subscription") ||
+      msg.includes("plan") ||
+      msg.includes("pcm") ||
+      msg.includes("wav") ||
+      msg.includes("192")
+    );
+  }
+  return false;
+}
+
 export async function generateSfx(params) {
   const prompt = typeof params?.prompt === "string" ? params.prompt.trim() : "";
   if (!prompt || prompt.length > 2000) {
@@ -360,27 +477,54 @@ export async function generateSfx(params) {
   }
 
   const modelId = String(params.model_id || DEFAULT_SFX_MODEL).trim() || DEFAULT_SFX_MODEL;
-  const outputFormat = String(params.output_format || DEFAULT_OUTPUT_FORMAT).trim() || DEFAULT_OUTPUT_FORMAT;
+  const requestedFormat = String(params.output_format || DEFAULT_OUTPUT_FORMAT).trim() || DEFAULT_OUTPUT_FORMAT;
+  const allowFallback = Boolean(params.allow_format_fallback);
 
-  const requestOpts = {
+  const candidateFormats = [requestedFormat];
+  if (allowFallback) {
+    for (const fb of ["mp3_44100_192", "mp3_44100_128"]) {
+      if (!candidateFormats.includes(fb)) candidateFormats.push(fb);
+    }
+  }
+
+  const baseOpts = {
     text: prompt,
     modelId,
-    outputFormat,
   };
 
   if (params.duration_seconds !== undefined && params.duration_seconds !== null) {
-    requestOpts.durationSeconds = Number(params.duration_seconds);
+    baseOpts.durationSeconds = Number(params.duration_seconds);
   }
   if (params.prompt_influence !== undefined && params.prompt_influence !== null) {
-    requestOpts.promptInfluence = Number(params.prompt_influence);
+    baseOpts.promptInfluence = Number(params.prompt_influence);
   }
   if (params.loop !== undefined && params.loop !== null) {
-    requestOpts.loop = Boolean(params.loop);
+    baseOpts.loop = Boolean(params.loop);
   }
 
   const client = await createElevenLabsClient();
-  const audio = await client.textToSoundEffects.convert(requestOpts);
-  const bytes = await writeAudioStreamToFile(audio, outPath);
+  let audio = null;
+  let actualFormat = requestedFormat;
+  let lastErr = null;
+
+  for (let i = 0; i < candidateFormats.length; i += 1) {
+    const fmt = candidateFormats[i];
+    try {
+      audio = await client.textToSoundEffects.convert({ ...baseOpts, outputFormat: fmt });
+      actualFormat = fmt;
+      lastErr = null;
+      break;
+    } catch (err) {
+      lastErr = err;
+      if (i + 1 < candidateFormats.length && isFormatTierError(err)) {
+        continue;
+      }
+      throw err;
+    }
+  }
+  if (lastErr) throw lastErr;
+
+  const bytes = await writeAudioStreamToFile(audio, outPath, { outputFormat: actualFormat, pcmChannels: 2 });
 
   return {
     ok: true,
@@ -389,10 +533,116 @@ export async function generateSfx(params) {
     bytes,
     prompt,
     model_id: modelId,
-    output_format: outputFormat,
-    duration_seconds: requestOpts.durationSeconds ?? null,
-    prompt_influence: requestOpts.promptInfluence ?? null,
-    loop: Boolean(requestOpts.loop),
+    output_format: actualFormat,
+    requested_output_format: requestedFormat,
+    duration_seconds: baseOpts.durationSeconds ?? null,
+    prompt_influence: baseOpts.promptInfluence ?? null,
+    loop: Boolean(baseOpts.loop),
+  };
+}
+
+export async function generateMusic(params) {
+  const prompt = typeof params?.prompt === "string" ? params.prompt.trim() : "";
+  const compositionPlan = params?.composition_plan && typeof params.composition_plan === "object"
+    ? params.composition_plan
+    : null;
+
+  if (!prompt && !compositionPlan) {
+    throw new Error("Either prompt (1..4000 chars) or composition_plan is required");
+  }
+  if (prompt && compositionPlan) {
+    throw new Error("prompt and composition_plan cannot be used together");
+  }
+  if (prompt && prompt.length > 4000) {
+    throw new Error("prompt must be 1..4000 characters");
+  }
+
+  const outPath = typeof params?.out_path === "string" ? params.out_path.trim() : "";
+  if (!outPath) {
+    throw new Error("out_path is required");
+  }
+
+  const modelId = String(params.model_id || DEFAULT_MUSIC_MODEL).trim() || DEFAULT_MUSIC_MODEL;
+  const requestedFormat = String(params.output_format || DEFAULT_MUSIC_OUTPUT_FORMAT).trim() || DEFAULT_MUSIC_OUTPUT_FORMAT;
+  const allowFallback = params.allow_format_fallback !== false;
+
+  const requestOpts = {
+    modelId,
+  };
+  if (prompt) {
+    requestOpts.prompt = prompt;
+    if (params.music_length_ms !== undefined && params.music_length_ms !== null) {
+      requestOpts.musicLengthMs = Math.round(Number(params.music_length_ms));
+    }
+    if (params.force_instrumental !== undefined && params.force_instrumental !== null) {
+      requestOpts.forceInstrumental = Boolean(params.force_instrumental);
+    }
+  } else {
+    requestOpts.compositionPlan = compositionPlan;
+    if (params.respect_sections_durations !== undefined && params.respect_sections_durations !== null) {
+      requestOpts.respectSectionsDurations = Boolean(params.respect_sections_durations);
+    }
+  }
+  if (params.sign_with_c2pa !== undefined && params.sign_with_c2pa !== null) {
+    requestOpts.signWithC2Pa = Boolean(params.sign_with_c2pa);
+  }
+
+  const client = await createElevenLabsClient();
+  if (!client.music || typeof client.music.compose !== "function") {
+    const err = new Error("ElevenLabs SDK does not expose client.music.compose");
+    err.musicUnavailable = true;
+    throw err;
+  }
+
+  const candidateFormats = [requestedFormat];
+  if (allowFallback) {
+    for (const fb of ["auto", "mp3_44100_192", "mp3_44100_128"]) {
+      if (!candidateFormats.includes(fb)) candidateFormats.push(fb);
+    }
+  }
+
+  let audio = null;
+  let actualFormat = requestedFormat;
+  let lastErr = null;
+  for (let i = 0; i < candidateFormats.length; i += 1) {
+    const fmt = candidateFormats[i];
+    try {
+      audio = await client.music.compose({ ...requestOpts, outputFormat: fmt });
+      actualFormat = fmt;
+      lastErr = null;
+      break;
+    } catch (err) {
+      lastErr = err;
+      if (i + 1 < candidateFormats.length && isFormatTierError(err)) {
+        continue;
+      }
+      const status = err?.statusCode;
+      if (status === 401 || status === 402 || status === 403 || status === 404) {
+        const wrapped = new Error(
+          `ElevenLabs Music API unavailable on current plan/key (HTTP ${status}): ${sanitizeText(err?.message || String(err))}`
+        );
+        wrapped.statusCode = status;
+        wrapped.musicUnavailable = true;
+        throw wrapped;
+      }
+      throw err;
+    }
+  }
+  if (lastErr) throw lastErr;
+
+  const bytes = await writeAudioStreamToFile(audio, outPath, { outputFormat: actualFormat, pcmChannels: 2 });
+
+  return {
+    ok: true,
+    provider: "ElevenLabs",
+    path: path.resolve(outPath),
+    bytes,
+    prompt: prompt || null,
+    model_id: modelId,
+    output_format: actualFormat,
+    requested_output_format: requestedFormat,
+    music_length_ms: requestOpts.musicLengthMs ?? null,
+    force_instrumental: Boolean(requestOpts.forceInstrumental),
   };
 }
 
@@ -420,8 +670,10 @@ async function main() {
     result = await generateVoiceover(payload);
   } else if (cmd === "sfx") {
     result = await generateSfx(payload);
+  } else if (cmd === "music") {
+    result = await generateMusic(payload);
   } else {
-    throw new Error(`Unknown command "${cmd}". Expected one of: status, voices, tts, sfx`);
+    throw new Error(`Unknown command "${cmd}". Expected one of: status, voices, tts, sfx, music`);
   }
 
   process.stdout.write(`${JSON.stringify(result)}\n`);
@@ -431,7 +683,15 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   main().catch((err) => {
     const message = sanitizeText(err?.message || String(err));
     const statusCode = Number.isInteger(err?.statusCode) ? err.statusCode : undefined;
-    process.stderr.write(`${JSON.stringify({ ok: false, error: message, ...(statusCode ? { status_code: statusCode } : {}) })}\n`);
+    const musicUnavailable = Boolean(err?.musicUnavailable);
+    process.stderr.write(
+      `${JSON.stringify({
+        ok: false,
+        error: message,
+        ...(statusCode ? { status_code: statusCode } : {}),
+        ...(musicUnavailable ? { music_unavailable: true } : {}),
+      })}\n`
+    );
     process.exit(1);
   });
 }

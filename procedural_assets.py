@@ -13,6 +13,7 @@ import hashlib
 import math
 import os
 import random
+import re
 import subprocess
 import uuid
 import wave
@@ -54,6 +55,90 @@ SFX_ALIASES = {
     "thump_soft": "thump_soft",
     "sub_thump": "thump_soft",
 }
+
+# Map canonical Sadeq Studio SFX cues to cached ElevenLabs studio-v3 Foley WAVs
+STUDIO_V3_CANONICAL_MAP = {
+    "whoosh_soft": ("whoosh_silk_fast", "whoosh_velvet_wide"),
+    "thump_soft": ("sub_impact_warm", "cinematic_resolve_boom"),
+    "pop_subtle": ("ui_pop_glass", "ui_drop_confirm"),
+    "tick_muted": ("tick_precision_soft", "ui_click_soft"),
+    "riser_soft": ("riser_airy_crystalline", "shimmer_emerald_reveal"),
+}
+_PROJECT_ID_RE = re.compile(r"^[a-f0-9]{12}$")
+
+
+def _studio_v3_dir(data_dir: os.PathLike | str) -> Optional[Path]:
+    """Return `<data_dir>/sfx-library/studio-v3` if cached on disk (supports `<data_dir>/<pid>` too)."""
+    base = Path(data_dir).expanduser().resolve()
+    direct = base / "sfx-library" / "studio-v3"
+    if direct.is_dir():
+        return direct
+    if _PROJECT_ID_RE.fullmatch(base.name):
+        parent_lib = base.parent / "sfx-library" / "studio-v3"
+        if parent_lib.is_dir():
+            return parent_lib
+    return None
+
+
+def _wyzowl_kit_dir(data_dir: os.PathLike | str) -> Optional[Path]:
+    """Return `<data_dir>/sfx-library/wyzowl-sfx-kit` if installed on disk."""
+    base = Path(data_dir).expanduser().resolve()
+    direct = base / "sfx-library" / "wyzowl-sfx-kit"
+    if direct.is_dir():
+        return direct
+    if _PROJECT_ID_RE.fullmatch(base.name):
+        parent_lib = base.parent / "sfx-library" / "wyzowl-sfx-kit"
+        if parent_lib.is_dir():
+            return parent_lib
+    return None
+
+
+def _resolve_wyzowl_wav(raw_preset: str, data_dir: os.PathLike | str) -> Optional[Path]:
+    """Resolve `wyzowl:<id>` or a bare Wyzowl CC0 sound ID to its 48kHz/24-bit WAV path."""
+    kit_dir = _wyzowl_kit_dir(data_dir)
+    if kit_dir is None:
+        return None
+    sounds_json = kit_dir / "sounds.json"
+    if not sounds_json.is_file():
+        return None
+    token = str(raw_preset).strip()
+    if token.lower().startswith("wyzowl:"):
+        token = token.split(":", 1)[1].strip()
+    token = token.removesuffix(".wav")
+    alt = token.lower().replace("_", "-")
+    try:
+        import json as _json
+        data = _json.loads(sounds_json.read_text(encoding="utf-8"))
+        for item in data.get("sounds") or []:
+            if not isinstance(item, dict):
+                continue
+            sid = str(item.get("id") or "").strip()
+            if sid == token or sid.lower() == alt:
+                rel = str(item.get("file") or "").strip()
+                if rel:
+                    cand = (kit_dir / rel).resolve()
+                    if cand.is_file() and cand.stat().st_size >= 44:
+                        return cand
+    except Exception:
+        return None
+    return None
+
+
+def _resolve_studio_v3_wav(name_or_canonical: str, data_dir: os.PathLike | str) -> Optional[Path]:
+    """Return a cached ElevenLabs studio-v3 WAV matching `name_or_canonical`, if present."""
+    lib_dir = _studio_v3_dir(data_dir)
+    if lib_dir is None:
+        return None
+
+    direct_wav = lib_dir / f"{name_or_canonical}.wav"
+    if direct_wav.is_file() and direct_wav.stat().st_size >= 44:
+        return direct_wav
+
+    for cue_id in STUDIO_V3_CANONICAL_MAP.get(name_or_canonical, ()):
+        cand = lib_dir / f"{cue_id}.wav"
+        if cand.is_file() and cand.stat().st_size >= 44:
+            return cand
+    return None
 
 
 def _assets_root(data_dir: os.PathLike | str) -> Path:
@@ -492,8 +577,17 @@ _SFX_SYNTHS = {
 }
 
 
-def ensure_sfx_kit(data_dir: os.PathLike | str) -> Dict[str, Path]:
-    """Generate & cache all 5 clean procedural 48 kHz stereo WAV SFX under `<data_dir>/.render-cache/assets/sfx/`.
+def ensure_sfx_kit(
+    data_dir: os.PathLike | str,
+    *,
+    prefer_studio_v3: bool = True,
+) -> Dict[str, Path]:
+    """Return paths for all 5 canonical Sadeq Studio SFX cues.
+
+    Prefers real cached ElevenLabs `studio-v3` Foley WAVs under
+    `<data_dir>/sfx-library/studio-v3/` whenever present, falling back to
+    deterministic procedural 48 kHz stereo WAVs under
+    `<data_dir>/.render-cache/assets/sfx/` only if offline/uncached.
 
     Returns mapping `{preset_name: Path}` for:
       `whoosh_soft`, `tick_muted`, `pop_subtle`, `riser_soft`, `thump_soft`.
@@ -502,6 +596,11 @@ def ensure_sfx_kit(data_dir: os.PathLike | str) -> Dict[str, Path]:
     sfx_dir.mkdir(parents=True, exist_ok=True)
     out: Dict[str, Path] = {}
     for name in SFX_NAMES:
+        if prefer_studio_v3:
+            studio_wav = _resolve_studio_v3_wav(name, data_dir)
+            if studio_wav is not None:
+                out[name] = studio_wav
+                continue
         wav_path = sfx_dir / f"{name}.wav"
         if not wav_path.is_file() or wav_path.stat().st_size < 44:
             left, right = _SFX_SYNTHS[name](SFX_SAMPLE_RATE)
@@ -510,13 +609,29 @@ def ensure_sfx_kit(data_dir: os.PathLike | str) -> Dict[str, Path]:
     return out
 
 
-def resolve_sfx_path(preset: Optional[str], data_dir: os.PathLike | str) -> Optional[Path]:
-    """Resolve an SFX preset name (or alias) to its cached local WAV path."""
+def resolve_sfx_path(
+    preset: Optional[str],
+    data_dir: os.PathLike | str,
+    *,
+    prefer_studio_v3: bool = True,
+) -> Optional[Path]:
+    """Resolve an SFX preset name (studio-v3 cue or canonical alias) to its cached local WAV path.
+
+    Automatically resolves to `<data_dir>/sfx-library/studio-v3/` real ElevenLabs
+    Foley WAVs whenever cached, falling back to procedural synthesis only if uncached.
+    """
     if not preset:
         return None
-    normalized = str(preset).strip().lower().replace("-", "_").replace(".wav", "")
+    raw_str = str(preset).strip()
+    if raw_str.lower().startswith("wyzowl:"):
+        return _resolve_wyzowl_wav(raw_str, data_dir)
+    normalized = raw_str.lower().replace("-", "_").replace(".wav", "")
+    if prefer_studio_v3:
+        direct_studio = _resolve_studio_v3_wav(normalized, data_dir)
+        if direct_studio is not None:
+            return direct_studio
     canonical = SFX_ALIASES.get(normalized)
-    if not canonical:
-        return None
-    kit = ensure_sfx_kit(data_dir)
-    return kit.get(canonical)
+    if canonical:
+        kit = ensure_sfx_kit(data_dir, prefer_studio_v3=prefer_studio_v3)
+        return kit.get(canonical)
+    return _resolve_wyzowl_wav(raw_str, data_dir)

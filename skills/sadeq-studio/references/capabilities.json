@@ -1,13 +1,15 @@
 {
-  "version": 9,
-  "studio_version": "0.24.0",
+  "version": 10,
+  "studio_version": "0.25.0",
   "implemented": {
     "analysis": "chronological sampled stills + full-audio local ASR + Silero VAD pause-safe chunking + commercial-safe Apache-2.0 CTC word alignment (wav2vec2-large-xlsr-53-arabic / wav2vec2-base-960h; MMS/CC-BY-NC blocked) + local prosody emphasis/pause extraction + Whisper hallucination & timing audit (audit_transcript) + rotation-aware visual anchors & face/chest safe zones",
     "memory": "per-project PROJECT.md/STYLE.md/LEARNINGS.md + typed JSON + user overrides + strict per-project brand palette precedence (zero cross-brand bleed); decoupled data_dir precedence (SADEQ_DATA_DIR -> runtime.json['data_dir'] -> runtime.json['runtime_root']/data -> ROOT/data)",
     "mcp_server": {
+      "config_key": "sadeq-studio-video",
       "entrypoint": "python3 mcp_server.py",
       "transport": "JSON-RPC 2.0 over stdin/stdout (pure Python stdlib)",
       "loopback_only": true,
+      "auto_start_and_stale_guard": true,
       "default_url": "http://127.0.0.1:8794",
       "tools": [
         "list_projects",
@@ -35,7 +37,26 @@
         "apply_reference_style",
         "verify_reference_parity",
         "list_all_videos",
-        "set_work_status"
+        "set_work_status",
+        "search_sfx_library",
+        "audit_audio_with_ears"
+      ]
+    },
+    "sound_design_and_ai_ears": {
+      "status": "connected",
+      "module": "sound_design_engine.py",
+      "libraries": {
+        "wyzowl_sfx_kit_cc0": "<SADEQ_DATA_DIR>/sfx-library/wyzowl-sfx-kit/ (320 CC0 48kHz/24-bit WAVs across 28 categories with use_for, avoid_for, sync.at, fits_seconds, under_voiceover_db, pairs_with)",
+        "studio_v3_elevenlabs": "<SADEQ_DATA_DIR>/sfx-library/studio-v3/ (18 ElevenLabs v3 48kHz/24-bit studio Foley WAVs with measured peak_offset_sec)"
+      },
+      "ai_ears": "Earshot (CLAP laion/larger_clap_general + MIT AudioSet AST via .venv-asr) giving agents real offline audio listening: describe, realness (real studio vs synthesized detector), match, ab comparison, timeline, launch-film critique scorecard, and annotated visual sound sheets",
+      "mcp_tools": [
+        "search_sfx_library",
+        "audit_audio_with_ears"
+      ],
+      "cli_commands": [
+        "workflow.py sfx-search",
+        "workflow.py audio-ears"
       ]
     },
     "reference_gateway": {

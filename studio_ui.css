@@ -341,3 +341,126 @@ body.studio-focus .sidebar,body.studio-focus .library,body.studio-focus .inspect
 .ref-gw-history-item small{font-size:9px;color:#a9afc4}
 @media(max-width:900px){.ref-gw-metrics-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.ref-gw-details-grid,.ref-gw-sheets-grid{grid-template-columns:1fr}}
 @media(max-width:680px){.ref-gw-apply-fields{grid-template-columns:1fr}.ref-gw-history-list{grid-template-columns:1fr}}
+
+/* Wave 5: Main Studio Editor Declutter, Single-Row Toolbar, Active Work Workflow Strip & Works Cards */
+.header-storage-group{display:inline-flex;align-items:center;gap:6px;flex-shrink:0}
+.header-storage-pill,.header-filesize-pill{display:inline-flex;align-items:center;gap:5px;min-height:30px;padding:4px 10px;border-radius:999px;font-size:10.5px;font-weight:650;white-space:nowrap;text-decoration:none;font-variant-numeric:tabular-nums;transition:background .15s,border-color .15s,color .15s}
+.header-storage-pill{border:1px solid rgba(245,185,99,.34);background:rgba(245,185,99,.09);color:#f3d29b}
+.header-storage-pill:hover{background:rgba(245,185,99,.18);border-color:rgba(245,185,99,.62);color:#fff0d1}
+.header-filesize-pill{border:1px solid rgba(189,167,255,.32);background:rgba(189,167,255,.1);color:#e2d4ff}
+.header-filesize-pill.is-cleaned{border-color:rgba(110,231,183,.35);background:rgba(16,185,129,.11);color:#a7f3d0}
+.header-filesize-pill.is-empty{border-color:#343846;background:#1a1d26;color:#9ea5b8}
+.hs-ico{font-size:11px;line-height:1;opacity:.9}
+@media(max-width:1280px){.header-storage-pill,.header-filesize-pill{font-size:9.5px;padding:3px 8px}}
+@media(max-width:1020px){.header-storage-group{display:none}}
+.hub-nav-link{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:7px 13px;border-radius:8px;border:1px solid #594b34;background:#211d17;color:#ebd098;text-decoration:none;font-size:11px;font-weight:650;white-space:nowrap;transition:background .15s,border-color .15s,color .15s}
+.hub-nav-link:hover{background:#2d261d;border-color:#d8b36d;color:#fff4dc}
+.hub-nav-link .ui-icon{margin-inline-end:0;width:14px;height:14px}
+@media(min-width:1381px){header #newProject{display:none}}
+.sidebar{position:sticky;top:68px;height:calc(100dvh - 68px);display:flex;flex-direction:column;overflow:hidden;padding:18px 10px 14px}
+.sidebar #projects{flex:1;min-height:0;overflow-y:auto;padding-inline-end:2px}
+.sidebar .new-wide{flex-shrink:0}
+.sidebar hr{margin:14px 0;flex-shrink:0}
+.sidebar .bottom-note{margin:14px 8px 0;flex-shrink:0}
+
+main{padding:16px 20px}
+.project-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;min-height:38px;flex-wrap:nowrap}
+.project-title{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 auto;overflow:visible}
+.project-title h1{display:block;font-size:19px;line-height:1.35;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:min(460px,36vw)}
+.project-title .style-pack-badge{flex-shrink:0;margin-inline-end:0}
+.project-title .source-disclosure{flex-shrink:0}
+.project-controls{display:flex;align-items:center;gap:6px;flex-shrink:0;flex-wrap:nowrap}
+.tools-menu{position:relative;z-index:26}
+.tools-menu>summary{list-style:none;cursor:pointer;background:#20222b;border:1px solid var(--studio-border);border-radius:8px;padding:7px 11px;font-size:10px;color:#dadce8;min-height:34px;display:inline-flex;align-items:center;gap:7px;white-space:nowrap;transition:background .15s,border-color .15s}
+.tools-menu>summary::-webkit-details-marker{display:none}
+.tools-menu>summary:after{content:'⌄';color:var(--studio-muted);font-size:11px}
+.tools-menu>summary:hover,.tools-menu[open]>summary{background:#2a2d3a;border-color:#7d6b9c;color:#fff}
+.tools-menu-body{position:absolute;top:calc(100% + 7px);left:0;width:248px;padding:8px;background:#1d1f28;border:1px solid #48465a;border-radius:11px;box-shadow:0 16px 46px rgba(0,0,0,.58);display:flex;flex-direction:column;gap:6px;z-index:35}
+.tools-menu-body>button{width:100%;justify-content:flex-start;text-align:start;min-height:36px;padding:7px 11px;font-size:11px;border-radius:8px}
+.head-util-group{display:inline-flex;align-items:center;border:1px solid var(--studio-border);border-radius:8px;background:#191b23;padding:2px;gap:2px}
+.head-util-group>button{min-height:30px;padding:4px 8px;border-color:transparent;background:transparent;border-radius:6px;font-size:11px;color:#c3c7d6}
+.head-util-group>button:hover:not(:disabled){background:#292c38;border-color:transparent;color:#fff}
+.head-util-group>#undo,.head-util-group>#redo{min-width:30px;padding:4px 7px;font-size:13px;line-height:1}
+.head-util-group>#focusEditor{display:inline-flex;align-items:center;gap:4px;font-size:10px;padding:4px 9px}
+.head-util-group>#focusEditor .ui-icon{width:13px;height:13px;margin-inline-end:0}
+
+/* Active Work Executive Workflow Bar */
+.active-work-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 12px;margin-bottom:12px;background:#171921;border:1px solid #303442;border-radius:10px;min-height:44px;flex-wrap:wrap}
+.aw-info{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 280px;flex-wrap:wrap}
+.aw-eyebrow{font-size:9px;color:#8e94a8;font-weight:600;letter-spacing:.2px;white-space:nowrap}
+.aw-title{font-size:12px;font-weight:650;color:#f3f4fa;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wf-status-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;font-size:10px;font-weight:700;line-height:1.5;white-space:nowrap;border:1px solid #3f4456;background:#232632;color:#cfd4e6}
+.wf-status-pill[data-status="approved"]{background:#142d24;border-color:#3a8f6e;color:#93ebc6}
+.wf-status-pill[data-status="rejected"]{background:#341c22;border-color:#a8505e;color:#ffb4bd}
+.wf-status-pill[data-status="archived"]{background:#172734;border-color:#4481a8;color:#a8dbfa}
+.wf-status-pill[data-status="needs_review"]{background:#302516;border-color:#9e783a;color:#f2cf8b}
+.wf-status-pill[data-status="ready"],.wf-status-pill[data-status="complete"]{background:#212938;border-color:#5b77a8;color:#c2d9ff}
+.aw-drive-pill,.work-drive-pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;font-size:10px;font-weight:600;line-height:1.5;background:#1b202a;border:1px solid #364154;color:#b8cbe0;white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis}
+.aw-drive-pill.is-hub,.work-drive-pill.is-hub{background:#252017;border-color:#745e37;color:#eed095}
+.aw-drive-pill.is-archived,.work-drive-pill.is-archived{background:#162724;border-color:#3c7b67;color:#9fe6cb}
+.aw-dot{opacity:.55}
+.aw-cleaned-tag{color:#9ce8c9;font-weight:700}
+.aw-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.aw-sep{width:1px;height:20px;background:#323646;margin:0 2px;flex-shrink:0}
+
+/* Unified Workflow Semantic Buttons (Active Bar & Works Cards) */
+.wf-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:30px;padding:4px 10px;border-radius:7px;font-size:10px;font-weight:650;white-space:nowrap;border:1px solid #3a3e4d;background:#20232d;color:#e0e3ef}
+.wf-approve{background:#152821;border-color:#326d56;color:#9de8c8}
+.wf-approve:hover:not(:disabled){background:#1d3b30;border-color:#53b48c;color:#d6ffec}
+.wf-approve.is-active{background:#1f5e46;border-color:#68d6a8;color:#ffffff;box-shadow:0 0 0 1px rgba(104,214,168,.3)}
+.wf-reject{background:#2b1b1f;border-color:#783d48;color:#f5b4bc}
+.wf-reject:hover:not(:disabled){background:#3d242a;border-color:#c66675;color:#ffe2e6}
+.wf-reject.is-active{background:#7d2e3d;border-color:#e57b8c;color:#ffffff;box-shadow:0 0 0 1px rgba(229,123,140,.3)}
+.wf-drive{background:#1a2430;border-color:#3d6082;color:#b8d9f8}
+.wf-drive:hover:not(:disabled){background:#233345;border-color:#6ba5db;color:#edf6ff}
+.wf-drive.is-active{background:#182e29;border-color:#448a73;color:#9fe8cc}
+.wf-delete{background:#241a1d;border-color:#5a353c;color:#e2a3ab}
+.wf-delete:hover:not(:disabled){background:#382228;border-color:#b85b69;color:#ffd2d8}
+.wf-delete.is-confirming{background:#a32c3d;border-color:#ff8c9b;color:#ffffff;font-weight:750;box-shadow:0 0 0 2px rgba(255,140,155,.28)}
+#activeWorkBar #openReviewPageBtn{min-height:30px;padding:4px 10px;font-size:10px;font-weight:650}
+
+/* Studio Nav, Exports Strip, Timeline Single-Row Tools & Inspector Declutter */
+.studio-nav{margin-bottom:12px}
+.workspace{height:calc(100dvh - 238px);min-height:600px}
+.preview-area{flex:1 1 0;min-height:290px!important}
+.stage{min-height:185px;padding:10px}
+#exports{flex-shrink:0;font-size:11px;line-height:1.5;min-height:28px;max-height:none;padding:5px 14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;border-top:1px solid #292c38}
+#exports:empty{display:none;min-height:0;padding:0;border:0}
+.timeline .panel-title{gap:5px 10px;padding:7px 12px}
+.timeline-tools{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:5px 8px;order:3;width:100%}
+.studio-tool-group{display:flex;align-items:center;gap:3px;flex-wrap:nowrap;overflow-x:auto;padding-bottom:0}
+.studio-tool-group>button{min-height:25px;padding:3px 7px;font-size:9px}
+.studio-tool-group input[type=range]{width:56px;min-width:46px;max-width:68px}
+.sr-redundant-control{display:none!important}
+.layer-motion-heading{margin-top:12px;margin-bottom:4px}
+.memory-sub-actions{margin-top:6px;gap:6px}
+.memory-sub-actions>button{margin-top:0!important;font-size:10px;min-height:32px;padding:5px 8px}
+.inspector-collapsible{margin-top:12px;border:1px solid #303442;border-radius:9px;background:#15171e;padding:8px 10px}
+.inspector-collapsible>summary{cursor:pointer;font-size:11px;font-weight:600;color:#cbb9ec;list-style:none;display:flex;align-items:center;justify-content:space-between}
+.inspector-collapsible>summary::-webkit-details-marker{display:none}
+.inspector-collapsible>summary:after{content:'⌄';color:var(--studio-muted)}
+.inspector-collapsible[open]>summary:after{content:'⌃'}
+.inspector-collapsible-body{padding-top:8px;display:flex;flex-direction:column;gap:6px}
+.inspector-collapsible-body label{margin:0}
+
+/* Works Tab Upgraded Cards */
+.works-panel-head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.video-works{grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px;max-height:calc(100dvh - 310px)}
+.video-work{display:flex;flex-direction:column;gap:10px;padding:14px;background:#1c1e27;border:1px solid #323544;border-radius:11px}
+.video-work.active{background:#252035;border-color:#8468ad}
+.work-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.work-card-title-wrap{min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+.work-card-title-wrap b{font-size:13px;line-height:1.45;color:#f4f4fa}
+.work-meta-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:10px;color:var(--studio-muted)}
+.work-size-pill{padding:1px 7px;border-radius:6px;background:#252834;border:1px solid #383c4d;color:#d6d9ea;font-size:10px}
+.work-nav-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.work-nav-row>button,.work-nav-row>a{flex:1 1 auto;text-align:center;min-height:31px;padding:5px 8px;font-size:10px}
+.work-review-link{background:#1b282c;border-color:#3f6972;color:#cbeff4!important}
+.work-review-link:hover{background:#24383d;border-color:#72b9c4;color:#fff!important}
+.work-wf-row{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding-top:8px;border-top:1px solid #2b2e3c}
+.work-wf-row .wf-btn{flex:1 1 auto;min-height:30px;padding:4px 8px;font-size:10px}
+body.studio-focus .active-work-bar{max-width:1500px;margin-inline:auto}
+
+@media(max-width:1380px){.project-title h1{max-width:30vw}}
+@media(max-width:1100px){.project-head{flex-wrap:wrap}.project-title h1{max-width:100%}.aw-title{max-width:180px}}
+@media(max-width:680px){.active-work-bar{padding:8px 10px}.aw-actions{width:100%;justify-content:flex-start}.work-wf-row{grid-template-columns:repeat(2,minmax(0,1fr))}.video-works{grid-template-columns:1fr}.tools-menu-body{left:auto;right:0;width:min(260px,88vw)}}

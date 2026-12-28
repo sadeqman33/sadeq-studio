@@ -12,6 +12,7 @@ import argparse
 from collections import Counter
 import json
 import math
+from operator import sub
 import os
 from pathlib import Path
 import re
@@ -50,6 +51,17 @@ FREEZE_DETECT_NOISE = 0.002
 FREEZE_DETECT_MIN_DUR = 1.5
 FREEZE_FLAG_MIN_SEC = 1.8
 FREEZE_FAIL_MIN_SEC = 3.0
+
+# Post-render motion-craft gates (v0.25.0)
+MOTION_CRAFT_SAMPLE_W = 96
+MOTION_CRAFT_SAMPLE_H = 54
+MOTION_FRAME_DIFF_EPS = 0.35      # mean |luma diff| (0..255) for trailing static end-card hold
+MOTION_DEAD_DIFF_EPS = 0.03       # mean |luma diff| (0..255) for mid-video truly frozen frames (avoids false positives on subtle 60fps dark UI drift)
+MOTION_FLAT_STD_EPS = 1.5         # spatial luma std below which a frame is flat/blank
+MOTION_FLAT_RANGE_EPS = 8         # spatial luma (max - min) below which a frame is flat/blank
+DEAD_FRAME_MAX_RUN = 3            # flag mid-video flat/frozen runs strictly > 3 consecutive frames
+END_HOLD_MAX_SEC = 1.4            # warning gate: trailing static end-card hold <= 1.4s
+END_HOLD_MAX_RATIO = 0.25         # warning gate: trailing static end-card hold <= 25% of duration
 
 # Audio loudness / peak / silence rules
 LOUDNESS_MIN_LUFS = -24.0
@@ -1027,6 +1039,435 @@ def _check_video_black_and_freeze(
 
 
 # ---------------------------------------------------------------------------
+# Post-Render Motion-Craft Gate: Dead-Frame Runs & Trailing End-Hold (v0.25.0)
+# ---------------------------------------------------------------------------
+
+def _frame_luma_stats(frame_bytes: bytes) -> Tuple[float, int]:
+    """Compute spatial `(std, value_range)` on a packed 8-bit grayscale frame."""
+    n = len(frame_bytes)
+    if n <= 0:
+        return 0.0, 0
+    if _np is not None:
+        arr = _np.frombuffer(frame_bytes, dtype=_np.uint8)
+        v_range = int(arr.max()) - int(arr.min())
+        if v_range >= MOTION_FLAT_RANGE_EPS:
+            return float(arr.std()), v_range
+        return float(arr.std()), v_range
+    lo = min(frame_bytes)
+    hi = max(frame_bytes)
+    v_range = hi - lo
+    # Fast reject: if peak-to-peak range already exceeds flat threshold, std cannot trigger flatness
+    if v_range >= MOTION_FLAT_RANGE_EPS:
+        return float(v_range) * 0.25, v_range
+    counts = Counter(frame_bytes)
+    mean_v = sum(val * cnt for val, cnt in counts.items()) / float(n)
+    var_v = sum(((val - mean_v) ** 2) * cnt for val, cnt in counts.items()) / float(n)
+    return math.sqrt(max(0.0, var_v)), v_range
+
+
+def _frame_mean_abs_diff(prev_bytes: bytes, cur_bytes: bytes) -> float:
+    """Compute mean absolute luma difference (0..255) between two equal-sized gray8 frames."""
+    if prev_bytes == cur_bytes:
+        return 0.0
+    n = min(len(prev_bytes), len(cur_bytes))
+    if n <= 0:
+        return 0.0
+    if _np is not None:
+        a = _np.frombuffer(prev_bytes[:n], dtype=_np.uint8).astype(_np.int16)
+        b = _np.frombuffer(cur_bytes[:n], dtype=_np.uint8).astype(_np.int16)
+        return float(_np.abs(a - b).mean())
+    return sum(map(abs, map(sub, prev_bytes[:n], cur_bytes[:n]))) / float(n)
+
+
+def analyze_frame_motion_metrics(
+    frame_diffs: Sequence[float],
+    frame_is_flat: Sequence[bool],
+    fps: float,
+    duration: float = 0.0,
+    *,
+    max_dead_frames: int = DEAD_FRAME_MAX_RUN,
+    diff_eps: float = MOTION_FRAME_DIFF_EPS,
+    dead_diff_eps: Optional[float] = None,
+    max_end_hold_sec: float = END_HOLD_MAX_SEC,
+    max_end_hold_ratio: float = END_HOLD_MAX_RATIO,
+    static_ranges: Sequence[Tuple[float, float]] = (),
+) -> Dict[str, Any]:
+    """Deterministically evaluate mid-video dead-frame runs and trailing end-card hold.
+
+    `frame_is_flat` has length `N` (one bool per decoded frame).
+    `frame_diffs` has length `max(0, N - 1)` (mean |F[i+1] - F[i]| on 0..255 luma scale).
+    `diff_eps` controls trailing static end-card hold sensitivity (default `0.35`);
+    `dead_diff_eps` controls mid-video truly frozen non-flat frame runs (default `0.03`,
+    preventing false positives on smooth subtle 60fps dark-mode motion).
+    """
+    n_frames = len(frame_is_flat)
+    eff_fps = float(fps) if (fps and math.isfinite(float(fps)) and float(fps) > 0.0) else 30.0
+    eff_dur = float(duration) if (duration and math.isfinite(float(duration)) and float(duration) > 0.0) else (
+        n_frames / eff_fps if n_frames > 0 else 0.0
+    )
+    dead_thresh = max(1, int(max_dead_frames))
+    eps = max(0.0, float(diff_eps))
+    frozen_eps = max(0.0, float(MOTION_DEAD_DIFF_EPS if dead_diff_eps is None else dead_diff_eps))
+    hold_sec_cap = max(0.0, float(max_end_hold_sec))
+    hold_ratio_cap = max(0.0, min(1.0, float(max_end_hold_ratio)))
+
+    if n_frames <= 1:
+        return {
+            "name": "motion_craft",
+            "status": "pass",
+            "dead_frame_runs": [],
+            "end_hold_sec": 0.0,
+            "end_hold_ratio": 0.0,
+            "end_hold_frames": 0,
+            "details": {
+                "dead_frame_runs": [],
+                "unexempt_dead_frame_run_count": 0,
+                "max_dead_run_frames": 0,
+                "dead_frame_threshold": dead_thresh,
+                "diff_eps": round(eps, 4),
+                "dead_diff_eps": round(frozen_eps, 4),
+                "end_hold_sec": 0.0,
+                "end_hold_ratio": 0.0,
+                "end_hold_frames": 0,
+                "end_hold_exempt": False,
+                "max_end_hold_sec": round(hold_sec_cap, 3),
+                "max_end_hold_ratio": round(hold_ratio_cap, 4),
+                "mean_frame_diff": 0.0,
+                "frame_count": n_frames,
+                "fps": round(eff_fps, 4),
+                "duration": round(eff_dur, 4),
+            },
+            "warnings": [],
+            "failures": [],
+            "message_ar": "فحص سلاسة الحركة سليم (فريم واحد فقط).",
+        }
+
+    diffs = [float(d) for d in frame_diffs[: max(0, n_frames - 1)]]
+    mean_diff = round(sum(diffs) / float(len(diffs)), 3) if diffs else 0.0
+
+    # 1. Measure trailing static end-card hold (consecutive static diffs reaching the final frame)
+    trailing_static_pairs = 0
+    for d in reversed(diffs):
+        if d < eps:
+            trailing_static_pairs += 1
+        else:
+            break
+
+    if trailing_static_pairs > 0:
+        end_hold_frames = trailing_static_pairs + 1
+        end_hold_start_frame = n_frames - end_hold_frames
+        end_hold_sec = round(min(eff_dur, end_hold_frames / eff_fps), 3)
+        end_hold_ratio = round(min(1.0, end_hold_sec / eff_dur), 4) if eff_dur > 0.0 else 0.0
+    else:
+        end_hold_frames = 0
+        end_hold_start_frame = n_frames
+        end_hold_sec = 0.0
+        end_hold_ratio = 0.0
+
+    # Determine if trailing static hold is intentionally covered by a still clip/end-card in `work`
+    end_hold_exempt = False
+    if end_hold_frames > 0 and static_ranges:
+        eh_start_s = end_hold_start_frame / eff_fps
+        eh_cov = _interval_overlap(eh_start_s, eff_dur, static_ranges)
+        eh_uncovered = max(0.0, end_hold_sec - eh_cov)
+        eh_uncov_ratio = (eh_uncovered / eff_dur) if eff_dur > 0.0 else 0.0
+        end_hold_exempt = (eh_uncovered <= hold_sec_cap) and (eh_uncov_ratio <= hold_ratio_cap)
+
+    # 2. Collect dead-frame runs (> max_dead_frames):
+    #    - Flat/blank frame runs anywhere (even at tail, since solid blank is not an end card)
+    #    - Truly frozen mid-video runs (`diff < frozen_eps`) strictly before trailing non-flat end hold
+    raw_runs: List[Tuple[int, int, str]] = []
+
+    # 2a. Flat/blank runs across all frames
+    i = 0
+    while i < n_frames:
+        if frame_is_flat[i]:
+            j = i
+            while j + 1 < n_frames and frame_is_flat[j + 1]:
+                j += 1
+            if (j - i + 1) > dead_thresh:
+                raw_runs.append((i, j, "flat"))
+            i = j + 1
+        else:
+            i += 1
+
+    # 2b. Mid-video truly frozen runs (consecutive diffs < frozen_eps not belonging to trailing end hold)
+    i = 0
+    n_diffs = len(diffs)
+    while i < n_diffs:
+        if diffs[i] < frozen_eps:
+            j = i
+            while j + 1 < n_diffs and diffs[j + 1] < frozen_eps:
+                j += 1
+            run_start = i
+            run_end = j + 1  # inclusive frame index
+            # Exclude trailing non-flat end-card hold (measured separately via end_hold_sec/ratio)
+            if run_end < end_hold_start_frame:
+                if (run_end - run_start + 1) > dead_thresh:
+                    raw_runs.append((run_start, run_end, "static"))
+            i = j + 1
+        else:
+            i += 1
+
+    # Merge overlapping flat & static frame runs cleanly
+    raw_runs.sort(key=lambda item: (item[0], item[1]))
+    merged_runs: List[Tuple[int, int, str]] = []
+    for st_f, en_f, kind in raw_runs:
+        if merged_runs and st_f <= merged_runs[-1][1] + 1:
+            prev_st, prev_en, prev_kind = merged_runs[-1]
+            new_st = min(prev_st, st_f)
+            new_en = max(prev_en, en_f)
+            flat_cnt = sum(1 for k in range(new_st, new_en + 1) if frame_is_flat[k])
+            new_kind = "flat" if flat_cnt >= ((new_en - new_st + 1) * 0.5) else (
+                "flat" if (prev_kind == "flat" and kind == "flat") else "static"
+            )
+            merged_runs[-1] = (new_st, new_en, new_kind)
+        else:
+            merged_runs.append((st_f, en_f, kind))
+
+    dead_frame_runs: List[Dict[str, Any]] = []
+    for st_f, en_f, kind in merged_runs:
+        run_len = en_f - st_f + 1
+        if run_len <= dead_thresh:
+            continue
+        start_sec = round(st_f / eff_fps, 3)
+        end_sec = round((en_f + 1) / eff_fps, 3)
+        dur_sec = round(run_len / eff_fps, 3)
+        covered = _interval_overlap(start_sec, end_sec, static_ranges) if static_ranges else 0.0
+        uncovered_sec = max(0.0, dur_sec - covered)
+        uncovered_frames = int(round(uncovered_sec * eff_fps))
+        exempt = bool(static_ranges) and uncovered_frames <= dead_thresh
+        dead_frame_runs.append(
+            {
+                "start_frame": st_f,
+                "end_frame": en_f,
+                "frames": run_len,
+                "start_sec": start_sec,
+                "end_sec": end_sec,
+                "duration_sec": dur_sec,
+                "kind": kind,
+                "exempt": exempt,
+            }
+        )
+
+    unexempt_runs = [r for r in dead_frame_runs if not r["exempt"]]
+    max_dead_run_frames = max((r["frames"] for r in unexempt_runs), default=0)
+
+    warnings: List[str] = []
+    if unexempt_runs:
+        worst = max(unexempt_runs, key=lambda r: r["frames"])
+        warnings.append(
+            f"تم رصد {len(unexempt_runs)} مقطع فريمات ميتة/ثابتة وسط الفيديو "
+            f"(أطولها {worst['frames']} فريم / {worst['duration_sec']:.2f}s عند {worst['start_sec']:.2f}s؛ الحد > {dead_thresh} فريم)."
+        )
+
+    end_hold_exceeded = (
+        end_hold_frames > 0
+        and not end_hold_exempt
+        and (end_hold_sec > hold_sec_cap or end_hold_ratio > hold_ratio_cap)
+    )
+    if end_hold_exceeded:
+        pct = round(end_hold_ratio * 100.0, 1)
+        warnings.append(
+            f"ثبات النهاية (end-card hold) طويل نسبياً: {end_hold_sec:.2f}s ({pct}% من المدة؛ "
+            f"الحد المقترح <= {hold_sec_cap:g}s و <= {int(round(hold_ratio_cap * 100))}%)."
+        )
+
+    status = "warn" if warnings else "pass"
+    if status == "pass":
+        msg_ar = (
+            f"فحص سلاسة الحركة سليم (فريمات ميتة: 0، ثبات النهاية: {end_hold_sec:.2f}s / "
+            f"{round(end_hold_ratio * 100.0, 1)}%)."
+        )
+    else:
+        msg_ar = "ملاحظات جودة الحركة: " + " ".join(warnings)
+
+    return {
+        "name": "motion_craft",
+        "status": status,
+        "dead_frame_runs": dead_frame_runs,
+        "end_hold_sec": end_hold_sec,
+        "end_hold_ratio": end_hold_ratio,
+        "end_hold_frames": end_hold_frames,
+        "details": {
+            "dead_frame_runs": dead_frame_runs,
+            "unexempt_dead_frame_run_count": len(unexempt_runs),
+            "max_dead_run_frames": max_dead_run_frames,
+            "dead_frame_threshold": dead_thresh,
+            "diff_eps": round(eps, 4),
+            "dead_diff_eps": round(frozen_eps, 4),
+            "end_hold_sec": end_hold_sec,
+            "end_hold_ratio": end_hold_ratio,
+            "end_hold_frames": end_hold_frames,
+            "end_hold_exempt": end_hold_exempt,
+            "max_end_hold_sec": round(hold_sec_cap, 3),
+            "max_end_hold_ratio": round(hold_ratio_cap, 4),
+            "mean_frame_diff": mean_diff,
+            "frame_count": n_frames,
+            "fps": round(eff_fps, 4),
+            "duration": round(eff_dur, 4),
+        },
+        "warnings": warnings,
+        "failures": [],
+        "message_ar": msg_ar,
+    }
+
+
+def check_motion_craft(
+    mp4_path: str | Path,
+    ffmpeg_bin: Optional[str] = None,
+    ffprobe_bin: Optional[str] = None,
+    video_duration: Optional[float] = None,
+    fps: Optional[float] = None,
+    work: Optional[Dict[str, Any]] = None,
+    *,
+    max_dead_frames: int = DEAD_FRAME_MAX_RUN,
+    diff_eps: float = MOTION_FRAME_DIFF_EPS,
+    dead_diff_eps: Optional[float] = None,
+    max_end_hold_sec: float = END_HOLD_MAX_SEC,
+    max_end_hold_ratio: float = END_HOLD_MAX_RATIO,
+) -> Dict[str, Any]:
+    """Decode downscaled luma frames read-only to measure `dead_frame_runs` and `end_hold`."""
+    target = Path(mp4_path)
+    ffm = ffmpeg_bin or _resolve_binary("ffmpeg")
+    ffp = ffprobe_bin or _resolve_binary("ffprobe")
+
+    if not target.is_file():
+        return {
+            "name": "motion_craft",
+            "status": "skipped",
+            "dead_frame_runs": [],
+            "end_hold_sec": 0.0,
+            "end_hold_ratio": 0.0,
+            "end_hold_frames": 0,
+            "details": {"reason": "file_not_found", "dead_frame_runs": [], "end_hold_sec": 0.0, "end_hold_ratio": 0.0},
+            "warnings": [],
+            "failures": [],
+            "message_ar": "تخطّي فحص سلاسة الحركة لعدم وجود الملف.",
+        }
+
+    eff_fps = _safe_float(fps)
+    eff_dur = _safe_float(video_duration)
+    if eff_fps is None or eff_dur is None:
+        probe_data, _ = _probe_media(target, ffp)
+        if probe_data:
+            if eff_dur is None:
+                eff_dur = _safe_float((probe_data.get("format") or {}).get("duration"))
+            for s in probe_data.get("streams") or []:
+                if isinstance(s, dict) and s.get("codec_type") == "video":
+                    if eff_fps is None:
+                        eff_fps = _parse_fraction(s.get("avg_frame_rate")) or _parse_fraction(s.get("r_frame_rate"))
+                    if eff_dur is None:
+                        eff_dur = _safe_float(s.get("duration"))
+                    break
+
+    w, h = MOTION_CRAFT_SAMPLE_W, MOTION_CRAFT_SAMPLE_H
+    frame_size = w * h
+    cmd = [
+        ffm,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        str(target),
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        f"scale={w}:{h}:flags=fast_bilinear,format=gray",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "gray",
+        "pipe:1",
+    ]
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except OSError as exc:
+        return {
+            "name": "motion_craft",
+            "status": "skipped",
+            "dead_frame_runs": [],
+            "end_hold_sec": 0.0,
+            "end_hold_ratio": 0.0,
+            "end_hold_frames": 0,
+            "details": {"reason": "ffmpeg_error", "error": str(exc), "dead_frame_runs": [], "end_hold_sec": 0.0, "end_hold_ratio": 0.0},
+            "warnings": [],
+            "failures": [],
+            "message_ar": f"تخطّي فحص سلاسة الحركة: {exc}",
+        }
+
+    frame_diffs: List[float] = []
+    frame_is_flat: List[bool] = []
+    prev_frame: Optional[bytes] = None
+    assert proc.stdout is not None
+    try:
+        while True:
+            chunk = proc.stdout.read(frame_size)
+            if not chunk or len(chunk) < frame_size:
+                break
+            std_v, rng_v = _frame_luma_stats(chunk)
+            frame_is_flat.append(std_v < MOTION_FLAT_STD_EPS and rng_v < MOTION_FLAT_RANGE_EPS)
+            if prev_frame is not None:
+                frame_diffs.append(_frame_mean_abs_diff(prev_frame, chunk))
+            prev_frame = chunk
+        proc.stdout.close()
+        stderr_b = proc.stderr.read() if proc.stderr else b""
+        if proc.stderr:
+            proc.stderr.close()
+        rc = proc.wait(timeout=180.0)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        proc.kill()
+        proc.wait()
+        return {
+            "name": "motion_craft",
+            "status": "skipped",
+            "dead_frame_runs": [],
+            "end_hold_sec": 0.0,
+            "end_hold_ratio": 0.0,
+            "end_hold_frames": 0,
+            "details": {"reason": "decode_error", "error": str(exc), "dead_frame_runs": [], "end_hold_sec": 0.0, "end_hold_ratio": 0.0},
+            "warnings": [],
+            "failures": [],
+            "message_ar": f"تخطّي فحص سلاسة الحركة أثناء فك الترميز: {exc}",
+        }
+
+    if rc != 0 and not frame_is_flat:
+        err_txt = stderr_b.decode("utf-8", errors="replace").strip()
+        return {
+            "name": "motion_craft",
+            "status": "skipped",
+            "dead_frame_runs": [],
+            "end_hold_sec": 0.0,
+            "end_hold_ratio": 0.0,
+            "end_hold_frames": 0,
+            "details": {"reason": "decode_failed", "error": err_txt, "dead_frame_runs": [], "end_hold_sec": 0.0, "end_hold_ratio": 0.0},
+            "warnings": [],
+            "failures": [],
+            "message_ar": "تخطّي فحص سلاسة الحركة لعدم توفر فريمات قابلة للفك.",
+        }
+
+    static_ranges = _extract_intentional_static_ranges(work)
+    return analyze_frame_motion_metrics(
+        frame_diffs=frame_diffs,
+        frame_is_flat=frame_is_flat,
+        fps=eff_fps or 30.0,
+        duration=eff_dur or 0.0,
+        max_dead_frames=max_dead_frames,
+        diff_eps=diff_eps,
+        dead_diff_eps=dead_diff_eps,
+        max_end_hold_sec=max_end_hold_sec,
+        max_end_hold_ratio=max_end_hold_ratio,
+        static_ranges=static_ranges,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Check 4: Audio Loudness, Clipping & Silence
 # ---------------------------------------------------------------------------
 
@@ -1556,8 +1997,14 @@ def inspect_export(
     source_t: float = 0.5,
     export_t: float = 0.5,
     work: Optional[Dict[str, Any]] = None,
+    *,
+    max_dead_frames: int = DEAD_FRAME_MAX_RUN,
+    max_end_hold_sec: float = END_HOLD_MAX_SEC,
+    max_end_hold_ratio: float = END_HOLD_MAX_RATIO,
+    frame_diff_eps: float = MOTION_FRAME_DIFF_EPS,
+    dead_diff_eps: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Run all 5 deterministic local QA checks on an exported MP4 (strictly read-only)."""
+    """Run all 5 deterministic local QA checks plus motion-craft gates (strictly read-only)."""
     t0 = time.perf_counter()
     target = Path(mp4_path)
     ffmpeg_bin = _resolve_binary("ffmpeg")
@@ -1575,14 +2022,46 @@ def inspect_export(
     )
     checks.append(meta_check)
 
-    # Checks 2 & 3: Black frames + Frozen frames
+    # Checks 2 & 3: Black frames + Frozen frames (+ v0.25.0 motion-craft dead-frame / end-hold gate)
     if probe_summary.get("has_video"):
+        vid_dur = float(probe_summary.get("video_duration") or probe_summary.get("duration") or 0.0)
         black_check, freeze_check = _check_video_black_and_freeze(
             target,
             ffmpeg_bin=ffmpeg_bin,
-            video_duration=float(probe_summary.get("video_duration") or probe_summary.get("duration") or 0.0),
+            video_duration=vid_dur,
             work=work,
         )
+        motion_craft = check_motion_craft(
+            target,
+            ffmpeg_bin=ffmpeg_bin,
+            ffprobe_bin=ffprobe_bin,
+            video_duration=vid_dur,
+            fps=probe_summary.get("fps"),
+            work=work,
+            max_dead_frames=max_dead_frames,
+            diff_eps=frame_diff_eps,
+            dead_diff_eps=dead_diff_eps,
+            max_end_hold_sec=max_end_hold_sec,
+            max_end_hold_ratio=max_end_hold_ratio,
+        )
+        # Attach motion-craft metrics inside frozen_frames details (preserving exact 5 check names)
+        mc_details = motion_craft.get("details") or {}
+        freeze_check.setdefault("details", {}).update(
+            {
+                "dead_frame_runs": motion_craft.get("dead_frame_runs", []),
+                "max_dead_run_frames": mc_details.get("max_dead_run_frames", 0),
+                "dead_frame_threshold": mc_details.get("dead_frame_threshold", int(max_dead_frames)),
+                "end_hold_sec": motion_craft.get("end_hold_sec", 0.0),
+                "end_hold_ratio": motion_craft.get("end_hold_ratio", 0.0),
+                "end_hold_frames": motion_craft.get("end_hold_frames", 0),
+                "motion_craft_status": motion_craft.get("status", "pass"),
+            }
+        )
+        if motion_craft.get("warnings"):
+            freeze_check.setdefault("warnings", []).extend(motion_craft["warnings"])
+            if freeze_check.get("status") == "pass":
+                freeze_check["status"] = "warn"
+                freeze_check["message_ar"] = motion_craft.get("message_ar") or freeze_check.get("message_ar", "")
     else:
         skip_reason = "تخطّي فحص فريمات الفيديو لعدم وجود مسار فيديو قابل للقراءة."
         black_check = {
@@ -1596,7 +2075,27 @@ def inspect_export(
         freeze_check = {
             "name": "frozen_frames",
             "status": "skipped",
-            "details": {"reason": "no_video_stream", "segments": []},
+            "details": {
+                "reason": "no_video_stream",
+                "segments": [],
+                "dead_frame_runs": [],
+                "end_hold_sec": 0.0,
+                "end_hold_ratio": 0.0,
+                "end_hold_frames": 0,
+                "motion_craft_status": "skipped",
+            },
+            "warnings": [],
+            "failures": [],
+            "message_ar": skip_reason,
+        }
+        motion_craft = {
+            "name": "motion_craft",
+            "status": "skipped",
+            "dead_frame_runs": [],
+            "end_hold_sec": 0.0,
+            "end_hold_ratio": 0.0,
+            "end_hold_frames": 0,
+            "details": {"reason": "no_video_stream", "dead_frame_runs": [], "end_hold_sec": 0.0, "end_hold_ratio": 0.0},
             "warnings": [],
             "failures": [],
             "message_ar": skip_reason,
@@ -1679,6 +2178,7 @@ def inspect_export(
         "passed": passed,
         "mp4_path": str(target),
         "checks": checks,
+        "motion_craft": motion_craft,
         "warnings": warnings,
         "failures": failures,
         "summary_ar": summary_ar,
@@ -2152,6 +2652,13 @@ def _format_human_report(report: Dict[str, Any], transcript_report: Optional[Dic
     for chk in report.get("checks", []):
         b = badges.get(chk["status"], chk["status"].upper())
         lines.append(f"  [{b}] {chk['name']}: {chk.get('message_ar', '')}")
+    mc = report.get("motion_craft")
+    if isinstance(mc, dict):
+        mb = badges.get(mc.get("status", "pass"), str(mc.get("status", "PASS")).upper())
+        lines.append(
+            f"  [{mb}] motion_craft: dead_runs={len(mc.get('dead_frame_runs') or [])}, "
+            f"end_hold={mc.get('end_hold_sec', 0.0):.2f}s ({round(float(mc.get('end_hold_ratio', 0.0)) * 100.0, 1)}%)"
+        )
     if transcript_report is not None:
         tb = badges.get(transcript_report["status"], transcript_report["status"].upper())
         lines.append("")
@@ -2178,6 +2685,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--fps", type=float, default=None, help="Expected frames per second.")
     parser.add_argument("--work", dest="work_json", default=None, help="Optional work JSON file (still-clip exemptions).")
     parser.add_argument("--transcript", dest="transcript_json", default=None, help="Optional transcript JSON file to audit.")
+    parser.add_argument("--max-dead-frames", dest="max_dead_frames", type=int, default=DEAD_FRAME_MAX_RUN, help="Max consecutive dead/flat frames allowed mid-video (default 3).")
+    parser.add_argument("--max-end-hold-sec", dest="max_end_hold_sec", type=float, default=END_HOLD_MAX_SEC, help="Max trailing static end-hold duration in seconds (default 1.4).")
+    parser.add_argument("--max-end-hold-ratio", dest="max_end_hold_ratio", type=float, default=END_HOLD_MAX_RATIO, help="Max trailing static end-hold ratio of video duration (default 0.25).")
     parser.add_argument("--json", dest="as_json", action="store_true", help="Emit JSON output to stdout.")
 
     args = parser.parse_args(argv)
@@ -2195,6 +2705,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         source_t=args.source_t,
         export_t=args.export_t,
         work=work_obj,
+        max_dead_frames=args.max_dead_frames,
+        max_end_hold_sec=args.max_end_hold_sec,
+        max_end_hold_ratio=args.max_end_hold_ratio,
     )
 
     transcript_report: Optional[Dict[str, Any]] = None

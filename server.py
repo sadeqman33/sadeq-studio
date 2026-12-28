@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Local multi-project studio. Originals are read-only; all writes stay in data/."""
-import argparse, base64, copy, hashlib, json, math, mimetypes, os, re, shutil, subprocess, threading, time, unicodedata, uuid, zipfile
+import argparse, base64, copy, datetime, hashlib, json, math, mimetypes, os, re, shutil, signal, subprocess, threading, time, unicodedata, uuid, zipfile
 import env_loader
 env_loader.load_dotenv()
+import launch_local as ll
 import iraqi_review as iq
 import video_library as vl
 import project_memory as pm
@@ -35,6 +36,7 @@ import reference_gateway as rg
 import vision_ocr as vocr
 import motion_parity as mp_parity
 import video_hub as vh
+import drive_archive as da
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, unquote, parse_qs, quote
@@ -57,6 +59,86 @@ def resolve_data_dir(env=None,config_path=None,root=None):
 
 DATA=resolve_data_dir(); DATA.mkdir(parents=True,exist_ok=True)
 LOCK=threading.RLock(); JOBS={}; STATUS_CACHE={}
+_BOOT_CODE_INFO=ll.compute_code_signature(ROOT)
+_BOOT_STUDIO_VERSION=str(_BOOT_CODE_INFO.get('studio_version') or '0.26.0')
+_BOOT_CODE_SIGNATURE=str(_BOOT_CODE_INFO.get('code_signature') or '')
+_BOOT_SERVER_MTIME=float(_BOOT_CODE_INFO.get('server_mtime') or 0.0)
+_SERVER_PID=os.getpid()
+_SERVER_STARTED_AT_TS=time.time()
+_SERVER_STARTED_AT_ISO=datetime.datetime.fromtimestamp(_SERVER_STARTED_AT_TS,datetime.timezone.utc).isoformat().replace('+00:00','Z')
+
+def active_jobs_snapshot():
+    now=time.time()
+    out=[]
+    with LOCK:
+        for pid,job in list(JOBS.items()):
+            if isinstance(job,dict) and job.get('running'):
+                started=job.get('started')
+                elapsed=round(max(0.0,now-float(started)),1) if isinstance(started,(int,float)) else None
+                out.append({
+                    'project_id':pid,
+                    'kind':job.get('kind','unknown'),
+                    'message':job.get('message',''),
+                    'started':started,
+                    'elapsed_sec':elapsed,
+                    'progress':job.get('progress'),
+                    'export_version':job.get('export_version'),
+                })
+    return out
+
+def health_snapshot():
+    disk_info=ll.compute_code_signature(ROOT)
+    disk_sig=str(disk_info.get('code_signature') or '')
+    disk_ver=str(disk_info.get('studio_version') or _BOOT_STUDIO_VERSION)
+    disk_mtime=float(disk_info.get('server_mtime') or 0.0)
+    stale=bool(
+        (_BOOT_CODE_SIGNATURE and disk_sig and _BOOT_CODE_SIGNATURE!=disk_sig)
+        or (_BOOT_STUDIO_VERSION and disk_ver and _BOOT_STUDIO_VERSION!=disk_ver)
+    )
+    active=active_jobs_snapshot()
+    return {
+        'studio_version':_BOOT_STUDIO_VERSION,
+        'disk_studio_version':disk_ver,
+        'code_signature':_BOOT_CODE_SIGNATURE,
+        'disk_code_signature':disk_sig,
+        'stale':stale,
+        'server_mtime':_BOOT_SERVER_MTIME,
+        'disk_server_mtime':disk_mtime,
+        'pid':_SERVER_PID,
+        'started_at':_SERVER_STARTED_AT_ISO,
+        'started_at_ts':round(_SERVER_STARTED_AT_TS,3),
+        'uptime_sec':round(max(0.0,time.time()-_SERVER_STARTED_AT_TS),1),
+        'runtime_root':str(ROOT),
+        'data_dir':str(DATA),
+        'active_jobs':active,
+        'active_job_count':len(active),
+        'idle':len(active)==0,
+        'motion_bank':{'catalog':len(mb.catalog()),'native_layers':len(mb.SUPPORTED)},
+        'codex':bool(CODEX),
+        'ffmpeg':bool(FFMPEG),
+        'font':FONT.exists(),
+        'hybrid':hybrid_ready(),
+        'hyperframes':hf.ready(),
+        'remotion':rm.ready(),
+        'cutout':co.ready(),
+        'vision_cutout':vc.is_available(),
+        'vision_ocr':bool(vocr.is_available()),
+        'reference_gateway':True,
+        'motion_parity':True,
+        'video_hub':True,
+        'voice_review':True,
+        'drive_archive':True,
+        'work_delete':True,
+        'drive_connected':da.is_drive_connected(da.resolve_drive_root(data_dir=DATA)),
+        'elevenlabs':el.status(check_sdk=False)['configured'],
+        'style_packs':len(sp.list_style_packs(data_dir=DATA)),
+        'builtin_style_packs':len(sp.STYLE_PACK_IDS),
+        'review_page':True,
+        'export_qa':True,
+        'style_extractor':True,
+        'fonts':len(typo.discover_fonts()),
+        'transcription':Path(os.environ.get('SADEQ_ASR_PYTHON',str(ROOT/'.venv-asr/bin/python'))).exists(),
+    }
 SPEECH_LOCK=threading.Lock()
 MAX_VERSION_SNAPSHOTS=50
 SNAPSHOT_MUTATIONS={'/api/work-new','/api/save','/api/memory-save','/api/references','/api/result','/api/link'}
@@ -213,13 +295,48 @@ def _open_review_notes_count(pid,wid):
 def public_project(p):
     p=copy.deepcopy(p); fp=iq.fingerprint(p); pid=p['id']
     p['edit_fingerprint']=edit_fingerprint(p)
+    drive_target=da.resolve_drive_target(p,data_dir=DATA)
+    p['drive_target']=drive_target
+    exports_all=[e for e in (p.get('exports') or []) if isinstance(e,dict)]
+    exp_by_work={}
+    for e in exports_all:
+        ewid=str(e.get('work_id') or '')
+        if ewid: exp_by_work.setdefault(ewid,[]).append(e)
     work_rows=works.rows(p)
     for row in work_rows:
         wid=row.get('id')
         if wid:
             row['review_url']=f'/review/{pid}/{wid}'
-            row['open_review_notes']=_open_review_notes_count(pid,wid)
+            try:
+                rev=rn.load_review(DATA,pid,wid)
+            except Exception:
+                rev={'notes':[],'approved':False}
+            notes=rev.get('notes') if isinstance(rev.get('notes'),list) else []
+            row['open_review_notes']=sum(1 for n in notes if isinstance(n,dict) and n.get('status','open')!='resolved')
+            w_exps=exp_by_work.get(wid,[])
+            wf_st=vh.effective_workflow_status(rev,bool(w_exps))
+            w_st=da.work_storage_stats(DATA,pid,wid,w_exps)
+            da_meta=rev.get('drive_archive') if isinstance(rev.get('drive_archive'),dict) else None
+            dec=rev.get('decision')
+            if dec not in rn.DECISION_VALUES:
+                dec='approved' if rev.get('approved') else ('rejected' if wf_st=='rejected' else None)
+            row['workflow_status']=wf_st
+            row['workflow_status_ar']=rn.WORKFLOW_STATUS_LABELS_AR.get(wf_st,wf_st)
+            row['decision']=dec
+            row['decision_reason']=rev.get('decision_reason')
+            row['approved']=bool(rev.get('approved',False) or dec=='approved')
+            row['local_size_bytes']=w_st['local_size_bytes']
+            row['local_size_mb']=w_st['local_size_mb']
+            row['exports_size_bytes']=w_st['exports_size_bytes']
+            row['exports_size_mb']=w_st['exports_size_mb']
+            row['latest_export_size_bytes']=w_st['latest_export_size_bytes']
+            row['latest_export_size_mb']=w_st['latest_export_size_mb']
+            row['local_mp4_exists']=w_st['local_mp4_exists']
+            row['drive_archive']=da_meta
+            row['is_archived']=bool(da_meta and da_meta.get('archived'))
+            row['drive_target']=drive_target
     p['work_list']=work_rows
+    p['studio_storage']=da.studio_disk_footprint(DATA)
     active_wid=p.get('active_work_id')
     p['review_url']=f'/review/{pid}/{active_wid}' if active_wid else None
     p['open_review_notes']=_open_review_notes_count(pid,active_wid) if active_wid else 0
@@ -1762,6 +1879,10 @@ def _work_exports_for_review(p,pid,wid):
             if qa_file.is_file():
                 try: qa_val=_compact_qa_summary(read(qa_file))
                 except (OSError,ValueError): qa_val=None
+        raw_path=e.get('path')
+        p_obj=Path(raw_path) if raw_path else None
+        local_exists=bool(p_obj and p_obj.is_file())
+        size_bytes=int(p_obj.stat().st_size) if local_exists else 0
         items.append({
             'version':ver,
             'url':f'/export/{pid}/{ver}/final.mp4',
@@ -1773,6 +1894,11 @@ def _work_exports_for_review(p,pid,wid):
             'height':e.get('height'),
             'fps':e.get('fps'),
             'resolution':e.get('resolution'),
+            'size_bytes':size_bytes,
+            'size_mb':round(size_bytes/(1024*1024),2),
+            'local_exists':local_exists,
+            'local_cleaned':bool(e.get('local_cleaned',False)),
+            'drive_archive_path':e.get('drive_archive_path'),
         })
     return items
 
@@ -1783,6 +1909,14 @@ def review_get_request(pid,wid):
     latest_export=exports_list[-1] if exports_list else None
     review_data=rn.load_review(DATA,pid,wid)
     brief=rn.build_agent_brief(p,work_dict,review_data)
+    raw_w_exports=[e for e in (p.get('exports') or []) if isinstance(e,dict) and e.get('work_id')==wid]
+    w_storage=da.work_storage_stats(DATA,pid,wid,raw_w_exports)
+    drive_target=da.resolve_drive_target(p,data_dir=DATA)
+    drive_archive=review_data.get('drive_archive') if isinstance(review_data.get('drive_archive'),dict) else None
+    wf_status=vh.effective_workflow_status(review_data,bool(raw_w_exports))
+    decision=review_data.get('decision')
+    if decision not in rn.DECISION_VALUES:
+        decision='approved' if review_data.get('approved') else ('rejected' if wf_status=='rejected' else None)
     return {
         'ok':True,
         'project_id':pid,
@@ -1790,6 +1924,22 @@ def review_get_request(pid,wid):
         'work_id':wid,
         'work_title':row.get('title') or work_dict.get('title') or wid,
         'style_pack':work_dict.get('style_pack'),
+        'workflow_status':wf_status,
+        'workflow_status_ar':rn.WORKFLOW_STATUS_LABELS_AR.get(wf_status,wf_status),
+        'decision':decision,
+        'decision_reason':review_data.get('decision_reason'),
+        'decision_at':review_data.get('decision_at'),
+        'local_size_bytes':w_storage['local_size_bytes'],
+        'local_size_mb':w_storage['local_size_mb'],
+        'exports_size_bytes':w_storage['exports_size_bytes'],
+        'exports_size_mb':w_storage['exports_size_mb'],
+        'latest_export_size_bytes':w_storage['latest_export_size_bytes'],
+        'latest_export_size_mb':w_storage['latest_export_size_mb'],
+        'local_mp4_exists':w_storage['local_mp4_exists'],
+        'studio_storage':da.studio_disk_footprint(DATA),
+        'drive_target':drive_target,
+        'drive_archive':drive_archive,
+        'is_archived':bool(drive_archive and drive_archive.get('archived')),
         'exports':exports_list,
         'latest_export':latest_export,
         'work':work_dict,
@@ -1862,6 +2012,388 @@ def review_approve_request(pid,wid,d):
         review_data=rn.set_approval(DATA,pid,wid,approved=approved,export_version=export_version)
         brief=rn.build_agent_brief(p,work_dict,review_data)
     return {'ok':True,'review':review_data,'agent_brief':brief}
+
+def _all_projects_list():
+    projects_list=[]
+    for f in sorted(DATA.glob('*/project.json')):
+        try:
+            pid=f.parent.name
+            if re.fullmatch(r'[a-f0-9]{12}',pid):
+                projects_list.append(project(pid))
+        except Exception:
+            continue
+    return projects_list
+
+def _archive_single_work_safe(pid,wid,*,export_version=None,clean_local=False):
+    with LOCK:
+        if clean_local and JOBS.get(pid,{}).get('running'):
+            raise ApiError('لا يمكن تنظيف الملف المحلي أثناء تشغيل عملية تصدير أو معالجة على هذا المشروع',409)
+        p=project(pid)
+        _load_work_for_review(p,wid)
+        snap_p=copy.deepcopy(p)
+    try:
+        # Run verified Drive copy outside LOCK so heavy file I/O does not stall unrelated reads
+        res=da.archive_work_export(
+            DATA,
+            snap_p,
+            wid,
+            export_version=export_version,
+            clean_local=False,
+            ensure_thumb_cb=vh.ensure_hub_thumbnail,
+        )
+    except RuntimeError as rt_err:
+        raise ApiError(str(rt_err),503)
+    except FileNotFoundError as nf_err:
+        raise ApiError(str(nf_err),404)
+
+    freed_bytes=0
+    archive_meta=res['drive_archive']
+    ver=res['export_version']
+    with LOCK:
+        if clean_local and JOBS.get(pid,{}).get('running'):
+            raise ApiError('بدأت عملية جديدة على هذا المشروع أثناء الأرشفة — تم حفظ النسخة على Drive بدون حذف الملف المحلي',409)
+        latest=project(pid)
+        exp_rec=next((e for e in reversed(latest.get('exports') or []) if isinstance(e,dict) and e.get('work_id')==wid and e.get('version')==ver),None)
+        if exp_rec is not None:
+            exp_rec['drive_archive_path']=archive_meta['path']
+            exp_rec['drive_archived_at']=archive_meta['archived_at']
+            exp_rec['drive_sha256']=archive_meta['sha256']
+        if clean_local and not archive_meta.get('local_cleaned'):
+            local_mp4=Path(str(exp_rec.get('path') or '')) if exp_rec and exp_rec.get('path') else None
+            exports_root=(DATA/pid/'exports').resolve()
+            drive_file=Path(str(archive_meta['path']))
+            if (
+                local_mp4
+                and local_mp4.is_file()
+                and local_mp4.name=='final.mp4'
+                and local_mp4.resolve().is_relative_to(exports_root)
+                and drive_file.is_file()
+                and drive_file.stat().st_size==int(archive_meta['size_bytes'])
+            ):
+                da._assert_not_source_media(local_mp4,latest)
+                src_size=int(local_mp4.stat().st_size)
+                local_mp4.unlink()
+                freed_bytes=src_size
+                now_clean=da._now_iso()
+                archive_meta['local_cleaned']=True
+                archive_meta['local_cleaned_at']=now_clean
+                archive_meta['freed_bytes']=freed_bytes
+                archive_meta['freed_mb']=round(freed_bytes/(1024*1024),2)
+                rn.record_drive_archive(DATA,pid,wid,archive_meta)
+                if exp_rec is not None:
+                    exp_rec['local_cleaned']=True
+                    exp_rec['local_cleaned_at']=now_clean
+        save(latest)
+        review_data=rn.load_review(DATA,pid,wid)
+    da.invalidate_storage_cache(DATA)
+    res['drive_archive']=archive_meta
+    res['freed_bytes']=freed_bytes
+    res['freed_mb']=round(freed_bytes/(1024*1024),2)
+    res['local_cleaned']=bool(archive_meta.get('local_cleaned',False))
+    res['review']=review_data
+    res['studio_storage']=da.studio_disk_footprint(DATA,force_refresh=True)
+    return res
+
+def review_decision_request(pid,wid,d):
+    if not isinstance(d,dict): raise ApiError('طلب قرار المراجعة غير صالح')
+    if 'decision' not in d: raise ApiError('حدد decision: approve أو reject أو clear')
+    raw_dec=d.get('decision')
+    norm_dec='' if raw_dec is None else str(raw_dec).strip().lower()
+    if norm_dec not in ('approve','approved','reject','rejected','','clear','reset','none','null'):
+        raise ApiError(f'القرار غير صالح: {raw_dec!r} — المسموح: approve أو reject أو clear')
+    reason=d.get('reason')
+    export_version=d.get('export_version')
+    archive_to_drive=bool(d.get('archive_to_drive',False))
+    clean_local=bool(d.get('clean_local',False))
+    is_approve=norm_dec in ('approve','approved')
+
+    if is_approve and archive_to_drive:
+        if not da.is_drive_connected(da.resolve_drive_root(data_dir=DATA)):
+            raise ApiError('مجلد Google Drive غير متصل حالياً — تأكد من تشغيل تطبيق Google Drive',503)
+
+    with LOCK:
+        if is_approve and archive_to_drive and clean_local and JOBS.get(pid,{}).get('running'):
+            raise ApiError('لا يمكن تنظيف الملف المحلي أثناء تشغيل عملية تصدير أو معالجة على هذا المشروع',409)
+        p=project(pid)
+        work_dict,_=_load_work_for_review(p,wid)
+        w_exports=[e for e in (p.get('exports') or []) if isinstance(e,dict) and e.get('work_id')==wid]
+        if is_approve and not export_version and w_exports:
+            export_version=w_exports[-1].get('version')
+        if is_approve and archive_to_drive and not w_exports:
+            raise ApiError('لا يوجد تصدير MP4 جاهز لهذا الفيديو للأرشفة على Google Drive',400)
+        review_data=rn.set_decision(DATA,pid,wid,raw_dec,reason=reason,export_version=export_version)
+        drive_target=da.resolve_drive_target(p,data_dir=DATA)
+
+    drive_archive=review_data.get('drive_archive')
+    freed_bytes=0
+    if is_approve and archive_to_drive:
+        arch=_archive_single_work_safe(pid,wid,export_version=export_version,clean_local=clean_local)
+        drive_archive=arch['drive_archive']
+        freed_bytes=int(arch.get('freed_bytes') or 0)
+        review_data=arch['review']
+
+    with LOCK:
+        p=project(pid)
+        work_dict,_=_load_work_for_review(p,wid)
+        raw_w_exports=[e for e in (p.get('exports') or []) if isinstance(e,dict) and e.get('work_id')==wid]
+        brief=rn.build_agent_brief(p,work_dict,review_data)
+        wf_status=vh.effective_workflow_status(review_data,bool(raw_w_exports))
+        w_storage=da.work_storage_stats(DATA,pid,wid,raw_w_exports)
+
+    return {
+        'ok':True,
+        'project_id':pid,
+        'work_id':wid,
+        'decision':review_data.get('decision'),
+        'decision_reason':review_data.get('decision_reason'),
+        'decision_at':review_data.get('decision_at'),
+        'workflow_status':wf_status,
+        'workflow_status_ar':rn.WORKFLOW_STATUS_LABELS_AR.get(wf_status,wf_status),
+        'review':review_data,
+        'agent_brief':brief,
+        'drive_target':drive_target,
+        'drive_archive':drive_archive,
+        'local_size_bytes':w_storage['local_size_bytes'],
+        'local_size_mb':w_storage['local_size_mb'],
+        'exports_size_bytes':w_storage['exports_size_bytes'],
+        'latest_export_size_bytes':w_storage['latest_export_size_bytes'],
+        'latest_export_size_mb':w_storage['latest_export_size_mb'],
+        'local_mp4_exists':w_storage['local_mp4_exists'],
+        'studio_storage':da.studio_disk_footprint(DATA),
+        'freed_bytes':freed_bytes,
+        'freed_mb':round(freed_bytes/(1024*1024),2),
+    }
+
+def storage_status_request(q=None):
+    force=bool(q and str((q.get('refresh') or [''])[0]).strip() in ('1','true','yes'))
+    fp=da.studio_disk_footprint(DATA,force_refresh=force)
+    droot=da.resolve_drive_root(data_dir=DATA)
+    return {
+        'ok':True,
+        **fp,
+        'drive_connected':da.is_drive_connected(droot),
+        'drive_account':da.resolve_drive_account(),
+    }
+
+def drive_status_request():
+    return da.build_drive_status(DATA,_all_projects_list())
+
+def drive_setup_request(d):
+    if not isinstance(d,dict): d={}
+    if d.get('project_id'):
+        pid=str(d['project_id']).strip()
+        project(pid)  # verify project exists
+        if d.get('clear_override'):
+            da.set_project_override(DATA,pid,clear=True)
+        elif d.get('relative_path') or d.get('custom_relative_path'):
+            da.set_project_override(
+                DATA,
+                pid,
+                relative_path=str(d.get('relative_path') or d.get('custom_relative_path')),
+                label=d.get('label'),
+            )
+    projects_list=_all_projects_list()
+    create_folders=bool(d.get('create_folders',True))
+    if create_folders:
+        res=da.ensure_drive_folders(projects_list,data_dir=DATA)
+        if not res.get('ok'):
+            raise ApiError(res.get('error') or 'تعذر الوصول إلى Google Drive',503,payload=res)
+    else:
+        res={'ok':True,'created_folders':[],'existing_folders':[]}
+    status=da.build_drive_status(DATA,projects_list)
+    return {
+        **status,
+        'created_folders':res.get('created_folders',[]),
+        'existing_folders':res.get('existing_folders',[]),
+    }
+
+def drive_archive_request(d):
+    if not isinstance(d,dict): raise ApiError('طلب الأرشفة غير صالح')
+    mode=str(d.get('mode') or 'single').strip().lower()
+    clean_local=bool(d.get('clean_local',False))
+    if mode=='approved':
+        if not da.is_drive_connected(da.resolve_drive_root(data_dir=DATA)):
+            raise ApiError('مجلد Google Drive غير متصل حالياً — تأكد من تشغيل تطبيق Google Drive',503)
+        proj_filter=str(d.get('project_id') or '').strip() or None
+        projects_list=[project(proj_filter)] if proj_filter else _all_projects_list()
+        items=[]; errors=[]; skipped=[]; total_freed=0
+        for p in projects_list:
+            pid=p['id']
+            if clean_local and JOBS.get(pid,{}).get('running'):
+                skipped.append({'project_id':pid,'reason':'active_job_running'})
+                continue
+            exps_by_work={}
+            for e in (p.get('exports') or []):
+                if isinstance(e,dict) and e.get('work_id'):
+                    exps_by_work.setdefault(str(e['work_id']),[]).append(e)
+            for w in (p.get('video_works') or []):
+                if not isinstance(w,dict) or not w.get('id'): continue
+                wid=str(w['id'])
+                w_exps=exps_by_work.get(wid,[])
+                if not w_exps: continue
+                rev=rn.load_review(DATA,pid,wid)
+                is_approved=(
+                    rev.get('decision')=='approved'
+                    or rev.get('workflow_status') in ('approved','ready')
+                    or bool(rev.get('approved'))
+                )
+                if not is_approved: continue
+                latest_path=Path(str(w_exps[-1].get('path') or '')) if w_exps[-1].get('path') else None
+                prev_da=rev.get('drive_archive') if isinstance(rev.get('drive_archive'),dict) else None
+                if (not latest_path or not latest_path.is_file()) and prev_da and prev_da.get('archived'):
+                    skipped.append({'project_id':pid,'work_id':wid,'reason':'already_archived_and_cleaned'})
+                    continue
+                try:
+                    res=_archive_single_work_safe(pid,wid,clean_local=clean_local)
+                    total_freed+=int(res.get('freed_bytes') or 0)
+                    items.append({
+                        'project_id':pid,
+                        'project_name':p.get('name',''),
+                        'work_id':wid,
+                        'export_version':res.get('export_version'),
+                        'drive_archive':res.get('drive_archive'),
+                        'freed_bytes':res.get('freed_bytes',0),
+                        'freed_mb':res.get('freed_mb',0.0),
+                        'already_archived':bool(res.get('already_archived',False)),
+                    })
+                except Exception as exc:
+                    errors.append({'project_id':pid,'work_id':wid,'error':str(exc)})
+        return {
+            'ok':True,
+            'mode':'approved',
+            'archived_count':len(items),
+            'skipped_count':len(skipped),
+            'failed_count':len(errors),
+            'freed_bytes':total_freed,
+            'freed_mb':round(total_freed/(1024*1024),2),
+            'items':items,
+            'skipped':skipped,
+            'errors':errors,
+        }
+
+    pid=str(d.get('project_id') or d.get('id') or '').strip()
+    wid=str(d.get('work_id') or '').strip()
+    if not pid or not wid:
+        raise ApiError('حدد project_id و work_id للأرشفة على Google Drive')
+    export_version=d.get('export_version')
+    res=_archive_single_work_safe(pid,wid,export_version=export_version,clean_local=clean_local)
+    return {'mode':'single',**res}
+
+def work_delete_request(d):
+    if not isinstance(d,dict): raise ApiError('طلب الحذف السريع غير صالح')
+    pid=str(d.get('project_id') or d.get('id') or '').strip()
+    wid=str(d.get('work_id') or '').strip()
+    if not pid or not wid:
+        raise ApiError('حدد project_id و work_id للحذف')
+    if d.get('confirm') is not True:
+        raise ApiError('تأكيد الحذف مطلوب (confirm: true)')
+    if not re.fullmatch(r'[a-f0-9]{12}',pid):
+        raise ApiError('معرّف المشروع غير صالح')
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',wid):
+        raise ApiError('معرّف الفيديو غير صالح')
+
+    with LOCK:
+        if JOBS.get(pid,{}).get('running'):
+            raise ApiError('لا يمكن حذف العمل أثناء تشغيل عملية تصدير أو معالجة على هذا المشروع',409)
+        p=project(pid)
+        work_exists=any(isinstance(w,dict) and w.get('id')==wid for w in (p.get('video_works') or []))
+        matching_exports=[e for e in (p.get('exports') or []) if isinstance(e,dict) and e.get('work_id')==wid]
+        if not work_exists and not matching_exports:
+            raise ApiError('الفيديو غير موجود في هذا المشروع',404)
+
+        other_export_versions={
+            str(e.get('version')) for e in (p.get('exports') or [])
+            if isinstance(e,dict) and e.get('work_id')!=wid and e.get('version')
+        }
+        data_root=DATA.resolve()
+        proj_root=(data_root/pid).resolve()
+        exports_root=(proj_root/'exports').resolve()
+        works_root=(proj_root/'works').resolve()
+        thumbs_root=vh.hub_thumbs_dir(DATA).resolve()
+
+        dirs_to_delete=[]
+        files_to_delete=[]
+        deleted_versions=[]
+        seen_paths=set()
+
+        for exp in matching_exports:
+            ver=str(exp.get('version') or '').strip()
+            if ver and re.fullmatch(r'[A-Za-z0-9_-]{1,80}',ver) and ver not in other_export_versions:
+                vdir=(exports_root/ver).resolve()
+                if vdir.is_relative_to(exports_root) and vdir!=exports_root and vdir.exists() and str(vdir) not in seen_paths:
+                    da._assert_not_source_media(vdir,p)
+                    dirs_to_delete.append(vdir)
+                    seen_paths.add(str(vdir))
+                    deleted_versions.append(ver)
+            elif exp.get('path'):
+                ep=Path(str(exp['path'])).expanduser().resolve()
+                if ep.is_relative_to(exports_root) and ep.is_file() and str(ep) not in seen_paths:
+                    da._assert_not_source_media(ep,p)
+                    files_to_delete.append(ep)
+                    seen_paths.add(str(ep))
+                    if ver: deleted_versions.append(ver)
+
+        work_dir=(works_root/wid).resolve()
+        if work_dir.is_relative_to(works_root) and work_dir!=works_root and work_dir.exists() and str(work_dir) not in seen_paths:
+            da._assert_not_source_media(work_dir,p)
+            dirs_to_delete.append(work_dir)
+            seen_paths.add(str(work_dir))
+
+        if thumbs_root.is_dir():
+            for thumb in thumbs_root.glob(f'{pid}_{wid}_*.jpg'):
+                tr=thumb.resolve()
+                if tr.is_relative_to(thumbs_root) and tr.is_file() and str(tr) not in seen_paths:
+                    da._assert_not_source_media(tr,p)
+                    files_to_delete.append(tr)
+                    seen_paths.add(str(tr))
+
+        # Measure exact bytes before deleting
+        freed_bytes=sum(da._dir_size_bytes(dpath) for dpath in dirs_to_delete)+sum(da._dir_size_bytes(fpath) for fpath in files_to_delete)
+
+        # Update project metadata cleanly before saving
+        p['video_works']=[w for w in (p.get('video_works') or []) if not (isinstance(w,dict) and w.get('id')==wid)]
+        p['exports']=[e for e in (p.get('exports') or []) if not (isinstance(e,dict) and e.get('work_id')==wid)]
+
+        if p.get('active_work_id')==wid:
+            remaining=p['video_works']
+            if remaining:
+                next_row=max(remaining,key=lambda w:float(w.get('updated') or w.get('created') or 0.0))
+                next_wid=next_row['id']
+                snap_file=works.snapshot(DATA/pid,next_wid)
+                if snap_file.is_file():
+                    works.open_work(p,DATA/pid,next_wid)
+                else:
+                    p['active_work_id']=next_wid
+                    for k,v in works.DEFAULTS.items(): p[k]=copy.deepcopy(v)
+            else:
+                p['active_work_id']=None
+                for k,v in works.DEFAULTS.items(): p[k]=copy.deepcopy(v)
+                p['voiceover']=vo.settings(p)
+                p['typography']=typo.settings(p.get('typography'))
+
+        # Perform deletions strictly inside DATA
+        for fpath in files_to_delete:
+            fpath.unlink(missing_ok=True)
+        for dpath in dirs_to_delete:
+            shutil.rmtree(dpath,ignore_errors=False)
+
+        da.invalidate_storage_cache(DATA)
+        p['updated']=time.time()
+        save(p)
+        pub=public_project(p)
+
+    return {
+        'ok':True,
+        'project_id':pid,
+        'deleted_work_id':wid,
+        'deleted_exports':deleted_versions,
+        'freed_bytes':freed_bytes,
+        'freed_mb':round(freed_bytes/(1024*1024),2),
+        'active_work_id':p.get('active_work_id'),
+        'remaining_works':len(p.get('video_works') or []),
+        'studio_storage':pub.get('studio_storage'),
+        'project':pub,
+    }
 
 def review_status_request(pid,wid,d):
     if not isinstance(d,dict): raise ApiError('طلب تحديث حالة الفيديو غير صالح')
@@ -2636,17 +3168,24 @@ class H(BaseHTTPRequestHandler):
             if len(parts)==3 and parts[:2]==['motion-bank','previews'] and re.fullmatch(r'(0[1-9]|[1-9][0-9]|100)\.mp4',parts[2]):return self.file(ROOT/'motion-bank/previews'/parts[2])
             if len(parts)==3 and parts[:2]==['motion-bank','posters'] and re.fullmatch(r'(0[1-9]|[1-9][0-9]|100)\.jpg',parts[2]):return self.file(ROOT/'motion-bank/posters'/parts[2])
             if path=='/api/projects': return self.send_json([{'id':p['id'],'name':p['name'],'source':p['source'],'analysis_at':p['analysis_at']} for f in DATA.glob('*/project.json') for p in [read(f)]])
+            if path=='/api/storage': return self.send_json(storage_status_request(q))
+            if path=='/api/drive/status': return self.send_json(drive_status_request())
+            if path=='/api/taste-memory':
+                import studio_taste_memory as _stm
+                return self.send_json({'ok':True,'taste_memory':_stm.load_taste_memory(DATA),'summary':_stm.compact_prompt_summary(DATA)})
             if path=='/api/hub': return self.send_json(hub_snapshot_request(q))
             if len(parts)==4 and parts[0]=='hub-thumb' and parts[3].endswith('.jpg'):
                 p=project(parts[1]); wid_t=parts[2]; ver_t=parts[3][:-4]
                 if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',wid_t) or not re.fullmatch(r'[A-Za-z0-9_-]{1,40}',ver_t):
                     raise ApiError('معرّف صورة غير صالح',400)
+                cached_thumb=vh.cached_hub_thumbnail_path(DATA,p['id'],wid_t,ver_t)
                 exp=next((e for e in reversed(p.get('exports') or []) if e.get('version')==ver_t and (not e.get('work_id') or e.get('work_id')==wid_t)),None)
-                if not exp or not exp.get('path'): return self.send_json({'error':'التصدير غير موجود'},404)
-                thumb=vh.ensure_hub_thumbnail(exp['path'],DATA,p['id'],wid_t,ver_t,duration=exp.get('duration'))
-                if not thumb or not thumb.is_file(): return self.send_json({'error':'تعذر إنشاء الصورة المصغّرة'},404)
-                return self.file(thumb)
-            if path=='/api/health': return self.send_json({'studio_version':json.loads((ROOT/'plugin.json').read_text())['version'],'motion_bank':{'catalog':len(mb.catalog()),'native_layers':len(mb.SUPPORTED)},'codex':bool(CODEX),'ffmpeg':bool(FFMPEG),'font':FONT.exists(),'hybrid':hybrid_ready(),'hyperframes':hf.ready(),'remotion':rm.ready(),'cutout':co.ready(),'vision_cutout':vc.is_available(),'vision_ocr':bool(vocr.is_available()),'reference_gateway':True,'motion_parity':True,'video_hub':True,'voice_review':True,'elevenlabs':el.status(check_sdk=False)['configured'],'style_packs':len(sp.list_style_packs(data_dir=DATA)),'builtin_style_packs':len(sp.STYLE_PACK_IDS),'review_page':True,'export_qa':True,'style_extractor':True,'fonts':len(typo.discover_fonts()),'transcription':Path(os.environ.get('SADEQ_ASR_PYTHON',str(ROOT/'.venv-asr/bin/python'))).exists()})
+                if exp and exp.get('path') and Path(exp['path']).is_file():
+                    thumb=vh.ensure_hub_thumbnail(exp['path'],DATA,p['id'],wid_t,ver_t,duration=exp.get('duration'))
+                    if thumb and thumb.is_file(): return self.file(thumb)
+                if cached_thumb.is_file(): return self.file(cached_thumb)
+                return self.send_json({'error':'التصدير غير موجود'},404)
+            if path=='/api/health': return self.send_json(health_snapshot())
             if len(parts)==4 and parts[:2]==['api','timeline-media']:
                 p=project(parts[2]);q=parse_qs(urlparse(self.path).query);kind=q.get('kind',['video'])[0]
                 if kind not in ['video','voice']:raise ValueError('نوع معاينة غير صالح')
@@ -2702,7 +3241,15 @@ class H(BaseHTTPRequestHandler):
             if len(parts)==4 and parts[0]=='export':
                 p=project(parts[1]); e=next((e for e in p['exports'] if e['version']==parts[2]),None)
                 if not e or parts[3]!='final.mp4': raise ValueError('تصدير غير معروف')
-                return self.file(Path(e['path']))
+                local_exp=Path(e['path'])
+                if local_exp.is_file(): return self.file(local_exp)
+                arch_p=e.get('drive_archive_path')
+                if isinstance(arch_p,str) and arch_p.strip():
+                    droot=da.resolve_drive_root(data_dir=DATA).resolve()
+                    cand=Path(arch_p).expanduser().resolve()
+                    if cand.is_relative_to(droot) and cand.is_file():
+                        return self.file(cand)
+                return self.file(local_exp)
             if len(parts)==4 and parts[0]=='review-image':
                 p=project(parts[1]); review=next((r for r in p.get('reviews',[]) if r['id']==parts[2]),None)
                 ev=next((e for e in (review or {}).get('evidence',[]) if e['id']+'.jpg'==parts[3] and e.get('image')),None)
@@ -2749,10 +3296,17 @@ class H(BaseHTTPRequestHandler):
                 if raction=='resolve': return self.send_json(review_resolve_request(rpid,rwid,d))
                 if raction=='delete': return self.send_json(review_delete_request(rpid,rwid,d))
                 if raction=='approve': return self.send_json(review_approve_request(rpid,rwid,d))
+                if raction=='decision': return self.send_json(review_decision_request(rpid,rwid,d))
                 if raction=='status': return self.send_json(review_status_request(rpid,rwid,d))
                 if raction=='voice-notes': return self.send_json(review_voice_notes_request(rpid,rwid,d))
                 if raction=='queue-send': return self.send_json(review_queue_send_request(rpid,rwid,d))
                 return self.send_json({'error':'غير موجود'},404)
+            if path=='/api/drive/setup':
+                return self.send_json(drive_setup_request(d))
+            if path=='/api/drive/archive':
+                return self.send_json(drive_archive_request(d))
+            if path=='/api/work/delete':
+                return self.send_json(work_delete_request(d))
             if path=='/api/extract-style':
                 return self.send_json(extract_style_request(d))
             if path=='/api/reference-gateway/analyze':
@@ -2763,6 +3317,18 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json(reference_gateway_verify_parity_request(d))
             if path=='/api/style-packs/delete':
                 return self.send_json(delete_style_pack_request(d.get('pack_id') or d.get('id')))
+            if path=='/api/taste-memory':
+                import studio_taste_memory as _stm
+                return self.send_json(_stm.record_feedback(
+                    kind=d.get('kind','rejected'),
+                    category=d.get('category','general'),
+                    quote_ar=d.get('quote_ar') or d.get('quote') or '',
+                    rule_ar=d.get('rule_ar') or d.get('rule') or '',
+                    rule_en=d.get('rule_en') or '',
+                    detail=d.get('detail') or '',
+                    enforced_by=d.get('enforced_by') if isinstance(d.get('enforced_by'),list) else [],
+                    data_dir=DATA,
+                ))
             if path=='/api/export-qa':
                 return self.send_json(export_qa_request(d))
             if path=='/api/audit-transcript':
@@ -2976,6 +3542,17 @@ class H(BaseHTTPRequestHandler):
                 p['updated']=time.time(); save(p); return self.send_json(public_project(p))
         except ApiError as e: self.send_json(e.payload,e.status)
         except Exception as e: self.send_json({'error':str(e)},400)
+class ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address=True
+    daemon_threads=True
+
 if __name__=='__main__':
     ap=argparse.ArgumentParser(); ap.add_argument('--port',type=int,default=8794); args=ap.parse_args()
-    srv=ThreadingHTTPServer(('127.0.0.1',args.port),H); print(f'http://127.0.0.1:{args.port}',flush=True); srv.serve_forever()
+    srv=ReusableThreadingHTTPServer(('127.0.0.1',args.port),H)
+    def _graceful_stop(_signum,_frame):
+        threading.Thread(target=srv.shutdown,daemon=True).start()
+    signal.signal(signal.SIGTERM,_graceful_stop)
+    signal.signal(signal.SIGINT,_graceful_stop)
+    print(f'http://127.0.0.1:{args.port}',flush=True)
+    try: srv.serve_forever()
+    finally: srv.server_close()

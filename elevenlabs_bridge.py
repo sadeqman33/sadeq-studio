@@ -30,12 +30,46 @@ SDK_PKG_JSON = ROOT / 'node_modules' / '@elevenlabs' / 'elevenlabs-js' / 'packag
 DEFAULT_VOICE_ID = 'JBFqnCBsd6RMkjVDRZzb'  # George (pre-made)
 DEFAULT_TTS_MODEL = 'eleven_v4'
 DEFAULT_SFX_MODEL = 'eleven_text_to_sound_v3'
+DEFAULT_MUSIC_MODEL = 'music_v2_5'
 DEFAULT_OUTPUT_FORMAT = 'mp3_44100_128'
+DEFAULT_SFX_HQ_OUTPUT_FORMAT = 'wav_48000'
+DEFAULT_MUSIC_OUTPUT_FORMAT = 'mp3_48000_192'
 HOSTED_MCP_URL = 'https://api.us.elevenlabs.io/v1/mcp'
 
+HIGH_QUALITY_SFX_FORMATS = (
+    'wav_48000',
+    'pcm_48000',
+    'wav_44100',
+    'pcm_44100',
+    'mp3_44100_192',
+    'mp3_44100_128',
+    'opus_48000_192',
+    'opus_48000_128',
+)
+SUPPORTED_MUSIC_FORMATS = (
+    'auto',
+    'mp3_48000_320',
+    'mp3_48000_240',
+    'mp3_48000_192',
+    'mp3_48000_128',
+    'mp3_44100_192',
+    'mp3_44100_128',
+    'pcm_48000',
+    'pcm_44100',
+    'opus_48000_192',
+    'opus_48000_128',
+)
+
 MAX_AUDIO_BYTES = 20 * 1024 * 1024
+MAX_MUSIC_BYTES = 50 * 1024 * 1024
 MAX_TTS_CHARS = 5000
 MAX_SFX_CHARS = 2000
+MAX_MUSIC_CHARS = 4000
+MIN_MUSIC_LENGTH_MS = 3000
+MAX_MUSIC_LENGTH_MS = 600000
+
+class ElevenLabsMusicUnavailableError(ValueError):
+    """Raised cleanly when the ElevenLabs Music API is unavailable on the active key/plan."""
 
 _VOICE_ID_RE = re.compile(r'^[A-Za-z0-9_-]{2,128}$')
 _MODEL_ID_RE = re.compile(r'^[A-Za-z0-9_.-]{2,128}$')
@@ -83,7 +117,7 @@ def _sdk_package_meta() -> tuple[bool, str | None]:
 
 def extension_for_output_format(output_format: str) -> str:
     fmt = str(output_format or DEFAULT_OUTPUT_FORMAT).strip().lower()
-    if fmt.startswith('mp3_'):
+    if fmt == 'auto' or fmt.startswith('mp3_'):
         return '.mp3'
     if fmt.startswith('wav_'):
         return '.wav'
@@ -131,15 +165,21 @@ def _run_client(command: str, payload: dict[str, Any] | None = None, *, timeout:
 
     if proc.returncode != 0:
         err_msg = ''
+        music_unavailable = False
         raw_err = (proc.stderr or proc.stdout or '').strip()
         if raw_err:
             try:
                 parsed_err = json.loads(raw_err.splitlines()[-1])
-                if isinstance(parsed_err, dict) and parsed_err.get('error'):
-                    err_msg = str(parsed_err['error'])
+                if isinstance(parsed_err, dict):
+                    if parsed_err.get('error'):
+                        err_msg = str(parsed_err['error'])
+                    if parsed_err.get('music_unavailable'):
+                        music_unavailable = True
             except Exception:
                 err_msg = raw_err[:500]
         err_msg = _sanitize(err_msg) or f'ElevenLabs SDK runner failed (exit {proc.returncode})'
+        if music_unavailable:
+            raise ElevenLabsMusicUnavailableError(err_msg)
         raise ValueError(err_msg)
 
     raw_out = (proc.stdout or '').strip()
@@ -166,6 +206,7 @@ def status(*, check_sdk: bool = True) -> dict[str, Any]:
         'provider': 'ElevenLabs',
         'configured': configured,
         'sdk_available': bool(pkg_present and node_bin and client_present),
+        'music_supported': bool(pkg_present and node_bin and client_present),
         'sdk_package': '@elevenlabs/elevenlabs-js',
         'sdk_version': sdk_version,
         'node_available': bool(node_bin),
@@ -173,7 +214,10 @@ def status(*, check_sdk: bool = True) -> dict[str, Any]:
         'default_voice_id': DEFAULT_VOICE_ID,
         'default_tts_model': DEFAULT_TTS_MODEL,
         'default_sfx_model': DEFAULT_SFX_MODEL,
+        'default_music_model': DEFAULT_MUSIC_MODEL,
         'default_output_format': DEFAULT_OUTPUT_FORMAT,
+        'default_sfx_hq_format': DEFAULT_SFX_HQ_OUTPUT_FORMAT,
+        'default_music_output_format': DEFAULT_MUSIC_OUTPUT_FORMAT,
         'mcp_url': HOSTED_MCP_URL,
     }
 
@@ -182,12 +226,15 @@ def status(*, check_sdk: bool = True) -> dict[str, Any]:
             probe = _run_client('status', {}, timeout=15.0)
             result['configured'] = bool(probe.get('configured', configured))
             result['sdk_available'] = bool(probe.get('sdk_available', False))
+            if 'music_supported' in probe:
+                result['music_supported'] = bool(probe['music_supported'])
             if probe.get('sdk_version'):
                 result['sdk_version'] = str(probe['sdk_version'])
             if probe.get('sdk_error'):
                 result['sdk_error'] = _sanitize(probe['sdk_error'])
         except ValueError as exc:
             result['sdk_available'] = False
+            result['music_supported'] = False
             result['sdk_error'] = _sanitize(exc)
 
     if result['configured'] and result['sdk_available']:
@@ -370,10 +417,16 @@ def generate_sfx(
     loop: bool = False,
     model_id: str = DEFAULT_SFX_MODEL,
     output_format: str = DEFAULT_OUTPUT_FORMAT,
+    allow_format_fallback: bool = False,
     allowed_root: str | Path | None = None,
     timeout: float = 180.0,
 ) -> dict[str, Any]:
-    """Generate a sound effect audio file via ElevenLabs into `out_path`."""
+    """Generate a sound effect audio file via ElevenLabs into `out_path`.
+
+    Supports high-quality uncompressed/high-bitrate formats (`wav_48000`, `pcm_48000`,
+    `mp3_44100_192`, `mp3_44100_128`), `loop: bool`, `prompt_influence`, and
+    `model_id='eleven_text_to_sound_v3'`.
+    """
     if not _is_configured():
         raise ValueError(
             'ELEVENLABS_API_KEY غير مفعّل؛ شغّل `npx -y @elevenlabs/cli@latest onboard init` في مجلد المشروع'
@@ -401,18 +454,21 @@ def generate_sfx(
         'out_path': str(target),
         'loop': bool(loop),
     }
+    if allow_format_fallback:
+        payload['allow_format_fallback'] = True
     if dur is not None:
         payload['duration_seconds'] = dur
     if infl is not None:
         payload['prompt_influence'] = infl
 
-    _run_client('sfx', payload, timeout=timeout)
+    res = _run_client('sfx', payload, timeout=timeout)
     if not target.is_file():
         raise ValueError('ElevenLabs لم ينشئ ملف المؤثر الصوتي المطلوب')
     size = target.stat().st_size
     if size <= 0 or size > MAX_AUDIO_BYTES:
         raise ValueError('حجم ملف المؤثر الصوتي خارج الحد المسموح (20 MB)')
 
+    actual_fmt = str(res.get('output_format') or fmt).strip().lower() if isinstance(res, dict) else fmt
     return {
         'ok': True,
         'provider': 'ElevenLabs',
@@ -420,8 +476,112 @@ def generate_sfx(
         'bytes': size,
         'prompt': clean_prompt,
         'model_id': mid,
-        'output_format': fmt,
+        'output_format': actual_fmt,
+        'requested_output_format': fmt,
         'duration_seconds': dur,
         'prompt_influence': infl,
         'loop': bool(loop),
+    }
+
+
+def generate_music(
+    prompt: str | None = None,
+    out_path: str | Path | None = None,
+    *,
+    duration_seconds: float | None = None,
+    music_length_ms: int | None = None,
+    force_instrumental: bool = True,
+    model_id: str = DEFAULT_MUSIC_MODEL,
+    output_format: str = DEFAULT_MUSIC_OUTPUT_FORMAT,
+    composition_plan: dict[str, Any] | None = None,
+    respect_sections_durations: bool | None = None,
+    allow_format_fallback: bool = True,
+    allowed_root: str | Path | None = None,
+    timeout: float = 240.0,
+) -> dict[str, Any]:
+    """Generate a bespoke music track via ElevenLabs Music API (`client.music.compose`).
+
+    Raises `ElevenLabsMusicUnavailableError` (subclass of `ValueError`) cleanly if the
+    configured API key / subscription plan does not include the Music API.
+    """
+    if not _is_configured():
+        raise ValueError(
+            'ELEVENLABS_API_KEY غير مفعّل؛ شغّل `npx -y @elevenlabs/cli@latest onboard init` في مجلد المشروع'
+        )
+
+    clean_prompt: str | None = None
+    if prompt is not None and str(prompt).strip():
+        if not isinstance(prompt, str):
+            raise ValueError('وصف الموسيقى لازم يكون نصاً صالحاً')
+        clean_prompt = prompt.strip()
+        if len(clean_prompt) > MAX_MUSIC_CHARS:
+            raise ValueError(f'وصف الموسيقى لازم يكون بين 1 و {MAX_MUSIC_CHARS} حرف')
+
+    if not clean_prompt and not isinstance(composition_plan, dict):
+        raise ValueError('لازم تمرّر وصف الموسيقى prompt أو خطة composition_plan')
+    if clean_prompt and composition_plan is not None:
+        raise ValueError('لا يمكن تمرير prompt و composition_plan معاً')
+
+    mid = str(model_id or DEFAULT_MUSIC_MODEL).strip()
+    if not _MODEL_ID_RE.fullmatch(mid):
+        raise ValueError('معرّف موديل الموسيقى model_id غير صالح')
+
+    fmt = str(output_format or DEFAULT_MUSIC_OUTPUT_FORMAT).strip().lower()
+    if fmt != 'auto' and not _FORMAT_RE.fullmatch(fmt):
+        raise ValueError('صيغة الصوت output_format غير صالحة')
+
+    length_ms: int | None = None
+    if music_length_ms is not None:
+        try:
+            length_ms = int(round(float(music_length_ms)))
+        except (TypeError, ValueError) as exc:
+            raise ValueError('music_length_ms must be an integer between 3000 and 600000') from exc
+    elif duration_seconds is not None:
+        dur_s = _check_opt_float(duration_seconds, 3.0, 600.0, 'duration_seconds')
+        if dur_s is not None:
+            length_ms = int(round(dur_s * 1000.0))
+
+    if length_ms is not None and not (MIN_MUSIC_LENGTH_MS <= length_ms <= MAX_MUSIC_LENGTH_MS):
+        raise ValueError(
+            f'music_length_ms must be between {MIN_MUSIC_LENGTH_MS} and {MAX_MUSIC_LENGTH_MS}'
+        )
+
+    target = _validate_out_path(out_path or '', allowed_root=allowed_root)
+
+    payload: dict[str, Any] = {
+        'model_id': mid,
+        'output_format': fmt,
+        'out_path': str(target),
+        'allow_format_fallback': bool(allow_format_fallback),
+    }
+    if clean_prompt is not None:
+        payload['prompt'] = clean_prompt
+        payload['force_instrumental'] = bool(force_instrumental)
+        if length_ms is not None:
+            payload['music_length_ms'] = length_ms
+    else:
+        payload['composition_plan'] = composition_plan
+        if respect_sections_durations is not None:
+            payload['respect_sections_durations'] = bool(respect_sections_durations)
+
+    res = _run_client('music', payload, timeout=timeout)
+    if not target.is_file():
+        raise ValueError('ElevenLabs لم ينشئ ملف الموسيقى المطلوب')
+    size = target.stat().st_size
+    if size <= 0 or size > MAX_MUSIC_BYTES:
+        raise ValueError('حجم ملف الموسيقى المولّد خارج الحد المسموح (50 MB)')
+
+    actual_fmt = str(res.get('output_format') or fmt).strip().lower() if isinstance(res, dict) else fmt
+    return {
+        'ok': True,
+        'provider': 'ElevenLabs',
+        'path': str(target),
+        'bytes': size,
+        'prompt': clean_prompt,
+        'model_id': mid,
+        'output_format': actual_fmt,
+        'requested_output_format': fmt,
+        'music_length_ms': length_ms,
+        'duration_seconds': round(length_ms / 1000.0, 3) if length_ms is not None else None,
+        'force_instrumental': bool(force_instrumental) if clean_prompt is not None else None,
     }

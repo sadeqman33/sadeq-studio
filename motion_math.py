@@ -983,3 +983,261 @@ def interpolate_focus_plane(
         return p1
     eased = cubic_bezier(u, *IN_OUT_QUART)
     return p0 + (p1 - p0) * eased
+
+
+# ---------------------------------------------------------------------------
+# Measured Motion-Craft Easing Library & Anti-Zero-Scale Guards (v0.25.0)
+# ---------------------------------------------------------------------------
+
+NO_ZERO_SCALE_MIN: float = 0.40
+NO_ZERO_SCALE_OVERSIZE: float = 1.40
+MAX_SUBTLE_OVERSHOOT_RATIO: float = 0.09
+
+# Curated 12-curve precision motion grammar covering entrances, exits,
+# camera glides, linear drift, symmetric ramps, and bounded spring overshoots.
+MEASURED_EASES: Dict[str, Dict[str, Any]] = {
+    "soft_land": {
+        "kind": "bezier",
+        "bezier": (0.22, 0.78, 0.50, 0.95),
+        "default_duration": 0.40,
+        "category": "enter",
+        "description": "Firm, calm deceleration for headline rises, UI cards, panels, and scale-ins.",
+    },
+    "snap_settle": {
+        "kind": "bezier",
+        "bezier": (0.14, 0.98, 0.28, 0.99),
+        "default_duration": 0.36,
+        "category": "enter",
+        "description": "Front-loaded hero & CTA arrival (>50% travel early) with a long crisp settling tail.",
+    },
+    "whip_in": {
+        "kind": "bezier",
+        "bezier": (0.36, 0.95, 0.70, 1.00),
+        "default_duration": 0.24,
+        "category": "enter",
+        "description": "Fast high-energy decelerating whip entry for large slides and camera sweeps.",
+    },
+    "camera_glide": {
+        "kind": "bezier",
+        "bezier": (0.12, 0.22, 0.52, 0.97),
+        "default_duration": 0.34,
+        "category": "move",
+        "description": "Gentle ease-out glide for camera pushes, pointer travel, and medium UI moves.",
+    },
+    "linear_cruise": {
+        "kind": "bezier",
+        "bezier": (0.00, 0.00, 1.00, 1.00),
+        "default_duration": 0.30,
+        "category": "ambient",
+        "description": "Constant-velocity progression for opacity fades, ambient drift, and background parallax.",
+    },
+    "soft_in_out": {
+        "kind": "bezier",
+        "bezier": (0.35, 0.08, 0.65, 0.92),
+        "default_duration": 0.30,
+        "category": "move",
+        "description": "Symmetric low-tension S-curve for blur, color, and opacity ramps or gentle repositions.",
+    },
+    "gentle_in": {
+        "kind": "bezier",
+        "bezier": (0.28, 0.00, 0.62, 0.18),
+        "default_duration": 0.30,
+        "category": "exit",
+        "description": "Mild accelerating departure for blur-out starts, fades, and slow pushes into a cut.",
+    },
+    "whip_exit": {
+        "kind": "bezier",
+        "bezier": (0.30, 0.00, 0.64, 0.05),
+        "default_duration": 0.22,
+        "category": "exit",
+        "description": "Primary leaving curve for off-frame throws, scale exits, and departing whips.",
+    },
+    "crash_out": {
+        "kind": "bezier",
+        "bezier": (0.48, 0.00, 0.78, 0.02),
+        "default_duration": 0.32,
+        "category": "exit",
+        "description": "Steep accelerating camera pull-off and punchy exit directly into a hard cut.",
+    },
+    "subtle_overshoot": {
+        "kind": "spring",
+        "omega": 5.15,
+        "zeta": 0.52,
+        "duration_scale": 1.0,
+        "bezier": (0.295, 0.157, 0.309, 1.398),
+        "default_duration": 0.48,
+        "category": "overshoot",
+        "description": "Subtle <=9% (~8.2%) late-peaking damped-spring overshoot for hero reveals and releases.",
+    },
+    "micro_pop": {
+        "kind": "spring",
+        "omega": 11.5,
+        "zeta": 0.72,
+        "duration_scale": 0.85,
+        "bezier": (0.22, 0.65, 0.36, 1.12),
+        "default_duration": 0.28,
+        "category": "overshoot",
+        "description": "Crisp <=5% (~4.0%) tactile spring micro-pop for checkmarks, badges, pills, and icons.",
+    },
+    "impact_slam": {
+        "kind": "bezier",
+        "bezier": (0.14, 1.75, 0.24, 0.99),
+        "default_duration": 0.34,
+        "category": "overshoot",
+        "description": "High-energy early slam (~15.6% peak) relaxing cleanly to 1.0; reserve for hero payoffs.",
+    },
+}
+
+MEASURED_EASE_ALIASES: Dict[str, str] = {
+    "softland": "soft_land",
+    "soft_landing": "soft_land",
+    "snapsettle": "snap_settle",
+    "crisp_snap_settle": "snap_settle",
+    "whip": "whip_in",
+    "whipin": "whip_in",
+    "glide": "camera_glide",
+    "cameraglide": "camera_glide",
+    "smooth_glide": "camera_glide",
+    "cruise": "linear_cruise",
+    "linearcruise": "linear_cruise",
+    "linear": "linear_cruise",
+    "softinout": "soft_in_out",
+    "gentlein": "gentle_in",
+    "accelexit": "whip_exit",
+    "accel_exit": "whip_exit",
+    "whipexit": "whip_exit",
+    "whipout": "whip_exit",
+    "whip_out": "whip_exit",
+    "crashout": "crash_out",
+    "popover": "subtle_overshoot",
+    "pop_over": "subtle_overshoot",
+    "subtleovershoot": "subtle_overshoot",
+    "late_overshoot": "subtle_overshoot",
+    "micropop": "micro_pop",
+    "tactile_pop": "micro_pop",
+    "crashin": "impact_slam",
+    "crash_in": "impact_slam",
+    "bouncehard": "impact_slam",
+    "bounce_hard": "impact_slam",
+    "impactslam": "impact_slam",
+}
+
+
+def resolve_measured_ease_name(name: str) -> str:
+    """Resolve a canonical `MEASURED_EASES` key or common alias (case/delimiter-insensitive)."""
+    raw = str(name or "").strip()
+    if raw in MEASURED_EASES:
+        return raw
+    norm_under = raw.lower().replace("-", "_").replace(" ", "_")
+    if norm_under in MEASURED_EASES:
+        return norm_under
+    if norm_under in MEASURED_EASE_ALIASES:
+        return MEASURED_EASE_ALIASES[norm_under]
+    compact = norm_under.replace("_", "")
+    if compact in MEASURED_EASE_ALIASES:
+        return MEASURED_EASE_ALIASES[compact]
+    raise ValueError(
+        f"Unknown measured ease {name!r}; expected one of {tuple(MEASURED_EASES)}"
+    )
+
+
+def eval_measured_ease_with_derivative(name: str, t: float) -> Tuple[float, float]:
+    """Evaluate a named curve in `MEASURED_EASES` at normalized `t in [0, 1]`.
+
+    Returns `(value, dvalue_dt)` with exact endpoint continuity `f(0)=0.0`, `f(1)=1.0`.
+    """
+    canonical = resolve_measured_ease_name(name)
+    u = float(t)
+    if not math.isfinite(u):
+        raise ValueError(f"Ease parameter t must be finite, got {t!r}")
+    if u <= 0.0:
+        return 0.0, 0.0
+    if u >= 1.0:
+        return 1.0, 0.0
+
+    spec = MEASURED_EASES[canonical]
+    if spec["kind"] == "spring":
+        omega = float(spec["omega"])
+        zeta = float(spec["zeta"])
+        dur_scale = float(spec.get("duration_scale", 1.0))
+        end_val, _ = spring_eval(dur_scale, omega=omega, zeta=zeta)
+        val, vel = spring_eval(u * dur_scale, omega=omega, zeta=zeta)
+        norm = end_val if abs(end_val) > 1e-9 else 1.0
+        return val / norm, (vel * dur_scale) / norm
+
+    bezier = spec["bezier"]
+    return cubic_bezier_with_derivative(u, *bezier)
+
+
+def eval_measured_ease(name: str, t: float) -> float:
+    """Evaluate a named curve from `MEASURED_EASES` at normalized time `t in [0, 1]`.
+
+    Deterministic and seek-safe: `eval_measured_ease(name, 0.0) == 0.0` and
+    `eval_measured_ease(name, 1.0) == 1.0` for all 12 curated curves.
+    """
+    return eval_measured_ease_with_derivative(name, t)[0]
+
+
+def overshoot_ratio(name: str, samples: int = 400) -> float:
+    """Return peak fractional overshoot above `1.0` for a curve in `MEASURED_EASES`.
+
+    Monotonic curves return `0.0`; overshooting curves return `max_t f(t) - 1.0`
+    (e.g., `~0.082` for `'subtle_overshoot'`, strictly `<= 0.09`).
+    """
+    canonical = resolve_measured_ease_name(name)
+    n = max(32, int(samples))
+    best_i = n
+    best_val = 1.0
+    for i in range(1, n):
+        val = eval_measured_ease(canonical, i / float(n))
+        if val > best_val:
+            best_val = val
+            best_i = i
+
+    if best_val <= 1.0 + 1e-6:
+        return 0.0
+
+    # Golden-section refinement on the bracket around best_i for <1e-6 peak precision
+    a = max(0.0, (best_i - 1) / float(n))
+    b = min(1.0, (best_i + 1) / float(n))
+    inv_phi = (math.sqrt(5.0) - 1.0) / 2.0
+    c = b - inv_phi * (b - a)
+    d = a + inv_phi * (b - a)
+    fc = eval_measured_ease(canonical, c)
+    fd = eval_measured_ease(canonical, d)
+    for _ in range(28):
+        if fc > fd:
+            b, d, fd = d, c, fc
+            c = b - inv_phi * (b - a)
+            fc = eval_measured_ease(canonical, c)
+        else:
+            a, c, fc = c, d, fd
+            d = a + inv_phi * (b - a)
+            fd = eval_measured_ease(canonical, d)
+    peak = max(best_val, fc, fd, eval_measured_ease(canonical, 0.5 * (a + b)))
+    ratio = max(0.0, peak - 1.0)
+    return 0.0 if ratio <= 1e-6 else round(ratio, 6)
+
+
+def enforce_no_zero_scale(
+    start_scale: float,
+    min_scale: float = NO_ZERO_SCALE_MIN,
+    prefer_oversize: bool = False,
+    oversize_scale: float = NO_ZERO_SCALE_OVERSIZE,
+) -> float:
+    """Guard entry scale factors against cheap `scale(0)` pop-ins.
+
+    Enforces a non-zero starting scale (`>= min_scale`, default `0.40`) or an
+    oversize identity arrival (`oversize_scale`, default `1.40`) when
+    `prefer_oversize=True` and `start_scale` is zero, negative, non-finite,
+    or below `min_scale`. Valid scales `>= min_scale` pass through unchanged.
+    """
+    floor = max(0.10, float(min_scale))
+    over = max(1.05, float(oversize_scale))
+    try:
+        val = float(start_scale)
+    except (TypeError, ValueError):
+        return over if prefer_oversize else floor
+    if not math.isfinite(val) or val < floor:
+        return over if prefer_oversize else floor
+    return val

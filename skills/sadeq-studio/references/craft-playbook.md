@@ -46,9 +46,10 @@ Luxury editing hides its seams instead of spamming plugin transitions. Allocate 
 | **10%** | Warm Optical Accents | `lightLeak` (35mm film-burn / exposure bloom) | `180–360ms` (`6–11 frames`) warm amber screen-blend flash across major act pivots or pre-outro resolution. Cap strictly at **1–2 flashes per reel**. |
 
 ### Motion Physics & Restraint Rules
+- **Mandatory Easy-In / Easy-Out Keyframes (Non-Negotiable):** Every element motion, text entrance/exit, camera move, and scene transition MUST follow clean After Effects Speed-Graph **Easy-In / Easy-Out** S-curves (`InOutQuart` `cubic-bezier(0.76, 0, 0.24, 1)`, `InOutQuint` `cubic-bezier(0.83, 0, 0.17, 1)`, or `InOutCubic` `cubic-bezier(0.65, 0, 0.35, 1)` — accelerating smoothly from `0` velocity, peaking mid-travel with velocity-proportional shutter blur, and decelerating smoothly back to `0`). Strictly **ban** linear keyframes, instant-velocity `ease-out`-only teleports (`1 - (1-t)^n` with zero ease-in), cheap rubbery `cos` bounces, and abrupt `if/else` scene cuts without overlapping outgoing ease-in → incoming ease-in/out choreography.
 - **One Mechanism Per Cut:** Never stack whip blur + light leak + chromatic glitch + bass boom on a single cut. Pair **one** optical move with **one** calibrated SFX (`-24..-18 dBFS`).
-- **Damped Physical Springs (`motion_math.py`):** Ban linear keyframes. Use `editorial_settle` (`<= 2%` overshoot, `260–320ms`, Sub-Style B2), `snappy_card` (`4–6%` overshoot, `220–260ms`, Sub-Style B1 & frosted UI), or `kinetic_pop` (`6–9%` overshoot, `180–220ms`, Sub-Style A). Make exits `40–50%` faster than entrances.
-- **Zero Amateur Traps:** Ban 3D cube spins, muddy `> 300ms` whip smears, and stretching `24/30fps` footage below `50%` speed.
+- **Damped Physical Springs (`motion_math.py`):** When using springs, use true zero-initial-velocity closed-form springs (`s(0)=0, s'(0)=0`): `editorial_settle` (`<= 2%` overshoot, `260–320ms`, Sub-Style B2) or `snappy_card` (`3–5%` settle, `220–260ms`, Sub-Style B1 & frosted UI). Organize staggered follow-through keyframes cleanly; make exits `40–50%` faster than entrances.
+- **Zero Amateur Traps:** Ban 3D cube spins, muddy `> 300ms` whip smears, unmotivated bounces, and stretching `24/30fps` footage below `50%` speed.
 
 ---
 
@@ -150,5 +151,81 @@ Verify every item below before approving or exporting a finished timeline:
 - **Read-Only Media:** Never write temp caches, mattes, or exports beside original footage; persist strictly inside the configured local data directory.
 - **Zero Fabricated Speech:** Keep `captions.source` locked to `"aligned_transcript"` backed by real word timestamps.
 - **Editable Timelines:** Compile through `style_compiler.compile_edit_spec()` to produce an independent `sadeq.timeline.v2` work that preserves user `locked: true` layers and optimistic conflict tokens (`work_id`, `memory_revision`, `base_fingerprint`, `asset_fingerprints`), and use `patch_beat()` for surgical follow-up tweaks.
+
+---
+
+## 7. Text-Animation Variety & Anti-Repetition Subtle SFX Discipline (`studio-v4-editorial`)
+
+Never repeat the same generic whoosh across every cut and never let SFX overpower spoken voice. Always match **text motion physics** 1:1 with its **organic Foley texture** from `studio-v4-editorial` (24 bespoke 48kHz/24-bit WAVs) + `wyzowl-sfx-kit` (320 CC0 WAVs) + `studio-v3` (18 keynote WAVs), and run `sound_design_engine.audit_sfx_mix_plan()` before rendering:
+
+| Arabic Text Animation Archetype | Cursive-Safe Visual Behavior | ONLY Allowed Subtle SFX | Forbidden SFX | Under-Speech Level |
+|---|---|---|---|---|
+| **Typewriter (`typewriter`)** | Full HarfBuzz string revealed via stepped RTL clip mask + blinking editorial cursor `|` (zero broken ligatures!) | Round-robin `ed_typewriter_key_a/b/c` synced to ticks + optional `ed_typewriter_carriage_soft` | `whoosh`, `swish`, `impact`, `boom`, `riser` | **`-20` to `-17 dB`** |
+| **Pen / Split Hairline (`pen_write` / `split_reveal`)** | Horizontal copper/olive hairline draws outward, revealing top & bottom copy cleanly | `ed_fountain_pen_stroke`, `ed_pencil_hairline_draw`, `wyzowl:writing-pen-write` | `whoosh`, `boom`, `impact`, `glitch` | **`-19` to `-16 dB`** |
+| **Masked Baseline Rise (`mask_rise`)** | Whole Arabic lines glide smoothly upward from an invisible horizontal clip line | `ed_linen_paper_slide`, `ed_cloth_silk_air`, `wyzowl:foley-paper-slide` | `boom`, `hard_impact`, `keyboard` | **`-20` to `-16 dB`** |
+| **RTL Word Cascade (`word_stagger`)** | Whole Arabic words enter sequentially right-to-left synced to spoken timestamps | `ed_ceramic_tick_soft`, `ed_wood_block_muted`, `ed_felt_piano_note_mid` | `whoosh`, `boom`, `hard_impact` | **`-21` to `-17 dB`** |
+| **Optical Blur-to-Focus (`focus_expand`)** | Starts softly defocused (`blur(10px)`) and crystallizes into luminous focus | `ed_cello_bow_swell`, `ed_hall_air_breath_swell`, `ed_oud_harmonic_whisper` | `click`, `keyboard`, `typewriter` | **`-19` to `-15 dB`** |
+| **Editorial Anchor (`editorial_anchor`)** | Decisive single word locks in with spring settle + hairline rule beneath | `ed_felt_mallet_thump`, `ed_vellum_card_settle`, `ed_camera_aperture_click` | `keyboard`, `whoosh` | **`-18` to `-15 dB`** |
+| **Book / Quote Plate (`book_plate`)** | Editorial folio typography with framed margins & soft glow | `ed_book_page_turn_warm`, `ed_vellum_card_settle`, `wyzowl:props-page-turn` | `glitch`, `hard_whoosh` | **`-19` to `-16 dB`** |
+| **Intimate Whisper Hold (`whisper_hold`)** | Pure slow breathing opacity with zero flashy movement | `ed_felt_piano_note_low`, `ed_hearth_embers_bed`, or **pure silence** | `whoosh`, `impact`, `click`, `keyboard` | **`-22` to `-18 dB`** |
+
+### Mandatory Anti-Repetition & Restraint Rules
+1. **Zero Back-to-Back Duplicates:** Never place the exact same non-typing SFX cue on two consecutive beats.
+2. **Hard Reuse Cap:** Cap every non-typing SFX cue at `<= 2` uses per 35–60s video (`audit_sfx_mix_plan` enforces this automatically).
+3. **Subtlety First:** Under interviews & voiceovers, SFX are felt subconsciously (`-22 dB` to `-14 dB` relative to full scale, always `>= 10 dB` underneath spoken dialogue). Reserve pure silence or one quiet felt-piano note for emotional climaxes.
+
+---
+
+## 8. After Effects Graph-Editor Keyframes & 180° Shutter Motion Discipline (`ae_motion_kit.js`)
+
+Never ship stiff/fake motion built from instant-start `1 - (1-t)^n` ramps, jittery cosine springs, or abrupt `if/else` scene teleports:
+1. **True Cubic-Bezier Speed Graph (`ae_motion_kit.js`):** Drive every property (`x`, `y`, `scale`, `rotation`, `clip`, `opacity`) via solved multi-keyframe tracks `AEMotion.kf(t, [...])` with smooth `v=0` starts & stops:
+   - **`aeSnappy` (`0.22, 0.0, 0.14, 1.0`):** True AE `18%` Easy-In launch + `85%` incoming Easy-Out magnetic settle (workhorse for UI cards & hero headlines).
+   - **`aeSilk` (`0.76, 0.0, 0.24, 1.0`) / `aeHeroWhip` (`0.85, 0.0, 0.15, 1.0`):** Liquid S-curve bell-graph for camera zooms, sweeps, and continuous object morphs.
+   - **`aeWhipIn` (`0.70, 0.0, 0.84, 0.0`) / `aeCrashOut` (`0.84, 0.0, 0.96, 0.0`):** Accelerating exits (`v=0` → peak speed right on the cut) paired with `aeWhipOut` (`0.16, 1.0, 0.30, 1.0`) catching residual momentum on the incoming shot.
+2. **Anticipation & Secondary Follow-Through:** Add a `100–130ms` reverse wind-up (`-5%..-7%`) before major launches/dives, and lag child text/badges `55–100ms` behind their parent card so motion reads as physical weight.
+3. **Continuous Shot Handoffs (Cut on Motion, Never on Rest):** Morph a carrier object or dive/pull the camera continuously across act seams so Beat N physically becomes Beat N+1.
+4. **180° Optical Shutter Motion Blur:** Render fast kinetic motion-graphics with `5–6x` temporal subframe accumulation across the 180° shutter window (`render_shutter_3d.mjs --shutter 180 --subframes 5`) so peak-velocity moves carry natural optical blur while settled frames stay razor-sharp.
+
+## 9. Real 3D Hardware, Environmental Mockups & Source-First Forensic Fidelity
+Derived directly from Sadeq Ammar's production critiques:
+1. **Watch the ACTUAL Source Video First:** Never rebuild a reference style from extracted hex codes or FPS JSON alone. Always run `analyze_reference_link(keep_video=True)`, watch the cached `source_ref.mp4` frames & audio, note every real-world shot transition (3D phone angles, polarity flashes, environmental billboard pullbacks, Instagram UI, 3D floating card universes), build original brand assets matching that craft level, and prove fidelity via `verify_reference_parity` (`>= 76%` overall, `|lag| <= 140 ms`, 3-row `REF | CLONE | DIFF` proof sheet).
+2. **Real 3D PBR Devices Only (`studio_3d_kit.mjs`):** NEVER draw a flat 2D rounded rectangle with a stroke as a phone. Import `buildRealIPhone16Pro` and `makeCard3D` from `/studio/studio_3d_kit.mjs` (served automatically by `render_shutter_3d.mjs`) to render a genuine Brushed-Titanium iPhone 16 Pro with chamfered metallic rails, physical side buttons, antenna bands, `RoomEnvironment` softbox reflections, clearcoat glass sheen, dynamic 3D pop-off cards, and Retina `1024×2224` iOS screens (`drawIOSStatusBar`, `drawIOSNotifBanner`, `drawFlashlightGlyph`, `drawCameraGlyph`).
+3. **Real Photography & Environmental Mockups:** Elevate commercial brand films with real editorial studio portraits, real architectural lightbox billboards (composited cleanly into measured frame bounds with backlit inner bevel + moving glass sheen), perspective-homography screen composites on real hands holding phones, and authentic dark/light mobile UI (real copy, zero skeleton placeholder bars).
+4. **Zero Dead Frames (`export_qa: PASS, warnings: []`):** Always inspect a 16-shot preflight sheet (`render_shutter_3d.mjs --sheet-only`) BEFORE full render, keep gentle living camera/object drift right up to every cut boundary so `frozen_frames == 0`, and verify BT.709, `+faststart`, `-14 LUFS`, and `<= -1.0 dBTP`.
+
+## 10. Sadeq's Permanent Taste & Feedback Memory Loop (`studio_taste_memory.py`)
+- Sadeq's permanent rules, approved benchmarks, and rejected anti-patterns live in `<SADEQ_DATA_DIR>/studio-memory/sadeq_taste_memory.json` + `SADEQ_TASTE_RULES.md` (and are auto-injected in `list_style_packs` & `get_work_context` under `sadeq_taste_rules`, plus `GET /api/taste-memory` and `workflow.py taste-show`).
+- **Continuous Learning Rule:** Whenever Sadeq gives new feedback (rejection, critique, preference, or approval of a gold benchmark), immediately log it permanently via:
+  ```bash
+  python3 workflow.py taste-add --kind rejected|approved|preference --category motion|3d_hardware|sfx|typography|source_fidelity|matting|textures|voice --quote "<Sadeq's exact quote>" --rule "<concrete enforceable rule>"
+  ```
+  and verify the updated rule is applied in the very next pass.
+
+---
+
+## 11. Pro Neural Matting, Tactile Colored Grounds, Studio Voice Purification & Zero-Ghost 40x Smoothness (`v0.26.0`)
+
+Upgraded directly from Sadeq Ammar's production review to permanently eliminate cutout halos/chair leaks, flat sterile backgrounds, raw podcast mic mud, and transition ghost-stamping:
+
+1. **4-Stage Neural Ensemble Live Video Cutouts (`pro_matting_engine.py` / `workflow.py cutout-pro`):**
+   - **Never** rely on raw single-model alpha masks alone (`vision_cutout` without despill leaves white/dark edge halos and grabs armchairs touching elbows; blind stationary EMA smears moving hands).
+   - Run **Pass A:** `RobustVideoMatting` (`rvm_mobilenetv3_fp32.torchscript` on MPS/CPU in `.venv-asr`) for true temporal neural alpha + clean foreground RGB `fgr`.
+   - Run **Pass B:** `MediaPipe` 6-class semantic human parser (`selfie_multiclass_256x256.tflite`: hair/face/skin/clothes/accessories) to reject armchairs & furniture, `cv2.DISOpticalFlow` motion-compensated temporal stabilization (zero ghost trails), `cv2.ximgproc.guidedFilter` sub-pixel hair preservation, and Closed-Form RGB Foreground Despill (`F_hat = clip((C - (1-a)*B_hat)/max(a, 0.24))`).
+   - **Mandatory Diagnostic Proof:** Always inspect the generated 3-background diagnostic sheet (**Midnight Black | Warm Parchment | Chroma Emerald**) before compositing onto final films.
+2. **Tactile Textured Colored Grounds (`studio_textures.js`):**
+   - **NEVER** render a speaker cutout or Arabic editorial beat on a flat `ctx.fillStyle = '#hex'; ctx.fillRect(...)`.
+   - Always call `window.StudioTextures.drawTexturedGround(ctx, W, H, baseHex, t, opts)` (served automatically at `/studio/studio_textures.js`), layering pre-baked cotton-linen/lime-plaster relief, drifting diagonal studio window gobo light, editorial micro-grid, figure-ground backlight halo, and deterministic 35mm optical film grain.
+3. **Broadcast Studio Voice Purification (`voice_purifier.py` / `workflow.py purify-voice`):**
+   - Always purify raw podcast/YouTube/mic audio through the 6-stage chain before mixing: adaptive 2048-pt STFT Wiener denoiser (with `3×3` smoothing to prevent musical noise), `85Hz` linear HPF, `315Hz` dynamic de-boxiness EQ, Arabic broadcast condenser EQ (`+1.5 dB` `135Hz` warmth, `-1.6 dB` `2.95kHz` harshness dip, `+1.8 dB` `3.85kHz` presence, `+2.0 dB` `11.2kHz` silky air), `6.4kHz` Arabic de-esser, opto leveller, and two-pass `-16.0 LUFS` isolated vocal stem.
+4. **40-Iteration Smoothness-Trained Zero-Ghost Motion (`motion_smoothness_trainer.py` + `ae_motion_kit.js` v2 + `render_shutter_3d.mjs`):**
+   - Replace violent `0.18s` `1080px` 5-subframe whips (which leave `~48.8 px` gaps and stamp 5 ghost copies) with silky `0.42s` `aeSilk` `AEMotion.parallaxTransition(...)` depth handoffs + `window.__isTransitionWindow(t)` triggering **14x adaptive shutter subframes** (`<= 1.5 px` inter-subframe gap!).
+   - Ban 1-frame boolean `if (t < X)` text and background swaps: use `AEMotion.phrasePresence(t, tIn, tOut)` (overlapping smooth exits 42% faster than entrances) and `AEMotion.colorCurtain(t, tSwitch, 0.38)` (silky textured background floods).
+   - Keep Three.js 3D rigid bodies physically grounded (real floor contact & bounce, true corner-hinged column rotation — zero hovering or mid-air clipping).
+5. **Clean Code-Only GitHub Sync (`sadeqman33/sadeq-studio`):**
+   - After core engine upgrades + passing tests + hot-sync, push clean code-only updates to `origin main` while strictly excluding `.env`, models, footage, transcripts, project data, and renders.
+
+
+
 
 

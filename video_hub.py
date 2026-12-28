@@ -24,6 +24,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+import drive_archive as da
 import review_notes as rn
 
 MAX_VOICE_AUDIO_BYTES = 15 * 1024 * 1024  # 15 MB safety cap
@@ -64,6 +65,10 @@ def effective_workflow_status(review_data: dict[str, Any] | None, has_exports: b
     explicit = rev.get('workflow_status')
     if explicit in rn.WORKFLOW_STATUSES:
         return str(explicit)
+    if rev.get('decision') == 'approved':
+        return 'approved'
+    if rev.get('decision') == 'rejected':
+        return 'rejected'
     if rev.get('approved'):
         return 'ready'
     if has_exports:
@@ -75,6 +80,15 @@ def hub_thumbs_dir(data_dir: str | Path) -> Path:
     d = Path(data_dir).expanduser().resolve() / '.render-cache' / 'hub-thumbs'
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def cached_hub_thumbnail_path(data_dir: str | Path, pid: str, wid: str, version: str) -> Path:
+    safe_ver = re.sub(r'[^A-Za-z0-9_-]', '', str(version or 'v1'))[:40] or 'v1'
+    cache_dir = hub_thumbs_dir(data_dir)
+    out_jpg = (cache_dir / f'{pid}_{wid}_{safe_ver}.jpg').resolve()
+    if not out_jpg.is_relative_to(cache_dir.resolve()):
+        raise ValueError('مسار الصورة المصغّرة غير مسموح')
+    return out_jpg
 
 
 def ensure_hub_thumbnail(
@@ -139,11 +153,22 @@ def build_hub_snapshot(
     status_filter: str | None = None,
     project_filter: str | None = None,
     query: str | None = None,
+    drive_root: str | Path | None = None,
 ) -> dict[str, Any]:
     """Aggregate all independent video works across all projects into a unified review & production hub."""
     ddir = Path(data_dir).expanduser().resolve()
+    droot = da.resolve_drive_root(drive_root, data_dir=ddir)
+    drive_cfg = da.load_drive_config(ddir)
+    drive_connected = da.is_drive_connected(droot)
+    drive_account = da.resolve_drive_account()
+    studio_root = droot / da.STUDIO_FOLDER_NAME
     all_items: list[dict[str, Any]] = []
     channels: list[dict[str, Any]] = []
+    total_local_bytes = 0
+    total_exports_bytes = 0
+    approved_cleanable_bytes = 0
+    archived_count = 0
+    local_cleaned_count = 0
 
     for proj in projects:
         if not isinstance(proj, dict) or not proj.get('id'):
@@ -151,6 +176,10 @@ def build_hub_snapshot(
         pid = str(proj['id'])
         pname = str(proj.get('name') or pid)
         exports_all = [e for e in (proj.get('exports') or []) if isinstance(e, dict)]
+        drive_target = da.resolve_drive_target(proj, data_dir=ddir, drive_root=droot, config=drive_cfg)
+        p_storage = da.project_storage_stats(ddir, pid)
+        total_local_bytes += p_storage['local_size_bytes']
+        total_exports_bytes += p_storage['exports_size_bytes']
 
         # Collect every known work in this project (saved works + active work)
         works_map: dict[str, dict[str, Any]] = {}
@@ -210,14 +239,39 @@ def build_hub_snapshot(
 
             latest_ver = str(latest_exp.get('version') or '') if latest_exp else None
             thumb_url = None
-            if latest_exp and latest_ver and latest_exp.get('path') and Path(latest_exp['path']).is_file():
-                thumb_url = f'/hub-thumb/{pid}/{wid}/{latest_ver}.jpg'
+            if latest_exp and latest_ver:
+                local_exp_ok = bool(latest_exp.get('path') and Path(latest_exp['path']).is_file())
+                cached_thumb_ok = False
+                if not local_exp_ok:
+                    try:
+                        cached_thumb_ok = cached_hub_thumbnail_path(ddir, pid, wid, latest_ver).is_file()
+                    except ValueError:
+                        cached_thumb_ok = False
+                if local_exp_ok or cached_thumb_ok:
+                    thumb_url = f'/hub-thumb/{pid}/{wid}/{latest_ver}.jpg'
+
+            w_storage = da.work_storage_stats(ddir, pid, wid, w_exports)
+            drive_archive = rev.get('drive_archive') if isinstance(rev.get('drive_archive'), dict) else None
+            is_archived = bool(drive_archive and drive_archive.get('archived'))
+            if is_archived:
+                archived_count += 1
+                if drive_archive.get('local_cleaned'):
+                    local_cleaned_count += 1
+
+            decision = rev.get('decision')
+            if decision not in rn.DECISION_VALUES:
+                decision = 'approved' if rev.get('approved') else ('rejected' if wf_status == 'rejected' else None)
+
+            if (decision == 'approved' or wf_status in ('approved', 'ready')) and w_storage['local_mp4_exists']:
+                approved_cleanable_bytes += w_storage['latest_export_size_bytes']
 
             updated_ts = max(
                 _iso_or_ts_to_epoch(wmeta.get('updated')),
                 _iso_or_ts_to_epoch(latest_exp.get('at') if latest_exp else 0),
                 _iso_or_ts_to_epoch(rev.get('status_updated_at')),
+                _iso_or_ts_to_epoch(rev.get('decision_at')),
                 _iso_or_ts_to_epoch(rev.get('approved_at')),
+                _iso_or_ts_to_epoch(drive_archive.get('archived_at') if drive_archive else 0),
                 _iso_or_ts_to_epoch((rev.get('pending_send') or {}).get('queued_at') if isinstance(rev.get('pending_send'), dict) else 0),
             )
             title = str(wmeta.get('title') or f'فيديو {wid[:6]}').strip()[:120]
@@ -235,8 +289,21 @@ def build_hub_snapshot(
                 'is_active_work': wid == active_wid,
                 'workflow_status': wf_status,
                 'workflow_status_ar': rn.WORKFLOW_STATUS_LABELS_AR.get(wf_status, wf_status),
-                'approved': bool(rev.get('approved', False)),
+                'decision': decision,
+                'decision_reason': rev.get('decision_reason'),
+                'decision_at': rev.get('decision_at'),
+                'approved': bool(rev.get('approved', False) or decision == 'approved'),
                 'approved_export': rev.get('approved_export'),
+                'local_size_bytes': w_storage['local_size_bytes'],
+                'local_size_mb': w_storage['local_size_mb'],
+                'exports_size_bytes': w_storage['exports_size_bytes'],
+                'exports_size_mb': w_storage['exports_size_mb'],
+                'latest_export_size_bytes': w_storage['latest_export_size_bytes'],
+                'latest_export_size_mb': w_storage['latest_export_size_mb'],
+                'local_mp4_exists': w_storage['local_mp4_exists'],
+                'drive_target': drive_target,
+                'drive_archive': drive_archive,
+                'is_archived': is_archived,
                 'version_count': len(w_exports),
                 'latest_version': latest_ver,
                 'latest_export_url': f'/export/{pid}/{latest_ver}/final.mp4' if latest_ver else None,
@@ -261,12 +328,18 @@ def build_hub_snapshot(
             'project_name': pname,
             'total_works': proj_total,
             'needs_review': proj_needs_review,
+            'local_size_bytes': p_storage['local_size_bytes'],
+            'local_size_mb': round(p_storage['local_size_bytes'] / (1024 * 1024), 2),
+            'exports_size_bytes': p_storage['exports_size_bytes'],
+            'exports_size_mb': round(p_storage['exports_size_bytes'] / (1024 * 1024), 2),
+            'drive_target': drive_target,
         })
 
     # Counts across unfiltered global hub
     counts = {st: 0 for st in rn.WORKFLOW_STATUSES}
     counts['all'] = len(all_items)
     counts['pending_send'] = sum(1 for x in all_items if isinstance(x.get('pending_send'), dict) and (x['pending_send'].get('count') or 0) > 0)
+    counts['archived'] = archived_count
     for item in all_items:
         counts[item['workflow_status']] = counts.get(item['workflow_status'], 0) + 1
 
@@ -279,6 +352,8 @@ def build_hub_snapshot(
         sf = str(status_filter).strip().lower()
         if sf == 'pending_send':
             filtered = [x for x in filtered if isinstance(x.get('pending_send'), dict) and (x['pending_send'].get('count') or 0) > 0]
+        elif sf == 'archived':
+            filtered = [x for x in filtered if x.get('is_archived')]
         elif sf in rn.WORKFLOW_STATUSES:
             filtered = [x for x in filtered if x['workflow_status'] == sf]
     if query and str(query).strip():
@@ -289,10 +364,11 @@ def build_hub_snapshot(
             or q in x['project_name'].casefold()
             or q in str(x.get('style_pack') or '').casefold()
             or q in x['work_id'].casefold()
+            or q in str((x.get('drive_target') or {}).get('label') or '').casefold()
         ]
 
     # Sort: pending_send & needs_review first, then newest updated_at
-    priority = {'needs_review': 0, 'in_progress': 1, 'ready': 2, 'complete': 3}
+    priority = {'needs_review': 0, 'in_progress': 1, 'approved': 2, 'ready': 3, 'complete': 4, 'rejected': 5}
     filtered.sort(
         key=lambda x: (
             0 if (isinstance(x.get('pending_send'), dict) and (x['pending_send'].get('count') or 0) > 0) else 1,
@@ -302,9 +378,33 @@ def build_hub_snapshot(
     )
     channels.sort(key=lambda c: (-c['needs_review'], -c['total_works'], c['project_name']))
 
+    fp = da.studio_disk_footprint(ddir)
+    storage_summary = {
+        'studio_data_bytes': fp['studio_data_bytes'],
+        'studio_data_gb': fp['studio_data_gb'],
+        'studio_data_mb': fp['studio_data_mb'],
+        'cache_and_assets_bytes': fp['cache_and_assets_bytes'],
+        'cache_and_assets_mb': fp['cache_and_assets_mb'],
+        'total_local_bytes': fp['studio_data_bytes'],
+        'total_local_gb': fp['studio_data_gb'],
+        'projects_local_bytes': total_local_bytes,
+        'projects_local_gb': round(total_local_bytes / (1024 ** 3), 2),
+        'total_exports_bytes': total_exports_bytes,
+        'total_exports_gb': round(total_exports_bytes / (1024 ** 3), 2),
+        'approved_cleanable_bytes': approved_cleanable_bytes,
+        'approved_cleanable_gb': round(approved_cleanable_bytes / (1024 ** 3), 2),
+        'archived_count': archived_count,
+        'local_cleaned_count': local_cleaned_count,
+        'drive_connected': drive_connected,
+        'drive_account': drive_account,
+        'drive_root': str(droot),
+        'studio_root': str(studio_root),
+    }
+
     return {
         'ok': True,
         'counts': counts,
+        'storage_summary': storage_summary,
         'channels': channels,
         'videos': filtered,
         'total_videos': len(filtered),

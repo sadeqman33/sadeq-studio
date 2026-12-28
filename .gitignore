@@ -27,6 +27,11 @@ export-frame.jpg
 # Downloaded local segmentation models, compiled native helpers, and render caches
 models/
 *.tflite
+*.torchscript
+*.safetensors
+*.onnx
+*.pt
+*.pth
 .cache-cutout/
 .render-cache/
 /vision_cutout

@@ -29,6 +29,9 @@ REPO_ROOT = Path(__file__).resolve().parent
 DEFAULT_SOURCE_SKILLS = REPO_ROOT / 'skills'
 DEFAULT_TARGET_SKILLS = Path.home() / '.gemini' / 'config' / 'skills'
 DEFAULT_RUNTIME_JSON = Path.home() / '.config' / 'sadeq-studio' / 'runtime.json'
+DEFAULT_MCP_CONFIG = Path.home() / '.gemini' / 'config' / 'mcp_config.json'
+MCP_SERVER_KEY = 'sadeq-studio-video'
+DEFAULT_STUDIO_URL = 'http://127.0.0.1:8794'
 
 
 def discover_workspace_skills(source_dir: Path) -> list[Path]:
@@ -59,6 +62,97 @@ def _dir_has_projects(data_dir: Path) -> bool:
     return False
 
 
+def sync_mcp_config(
+    *,
+    mcp_config_path: str | Path = DEFAULT_MCP_CONFIG,
+    repo_root: str | Path = REPO_ROOT,
+    python_executable: str | Path | None = None,
+    studio_url: str = DEFAULT_STUDIO_URL,
+    server_key: str = MCP_SERVER_KEY,
+    apply: bool = False,
+) -> dict[str, Any]:
+    """Safely register/update `sadeq-studio-video` in Antigravity's mcp_config.json.
+
+    Strictly preserves every other MCP server entry (e.g. `sadeq-studio` invoice MCP,
+    `performance-coach`, `sadeq-premiere-director`) and refuses to overwrite invalid JSON.
+    """
+    cfg_path = Path(mcp_config_path).expanduser()
+    base_root = Path(repo_root).expanduser().resolve()
+    mcp_script = (base_root / 'mcp_server.py').resolve()
+    if not mcp_script.is_file():
+        raise FileNotFoundError(f'mcp_server.py not found at {mcp_script}')
+
+    py_cmd = str(Path(python_executable).expanduser()) if python_executable else os.path.abspath(sys.executable)
+    desired_entry: dict[str, Any] = {
+        'command': py_cmd,
+        'args': [str(mcp_script)],
+        'env': {
+            'PYTHONUNBUFFERED': '1',
+            'SADEQ_STUDIO_URL': str(studio_url or DEFAULT_STUDIO_URL).strip().rstrip('/'),
+        },
+    }
+
+    existing_doc: dict[str, Any] = {}
+    if cfg_path.is_file():
+        raw_text = cfg_path.read_text(encoding='utf-8')
+        try:
+            loaded = json.loads(raw_text)
+        except ValueError as exc:
+            raise ValueError(f'Refusing to modify malformed JSON in {cfg_path}: {exc}') from exc
+        if not isinstance(loaded, dict):
+            raise ValueError(f'Expected top-level JSON object in {cfg_path}')
+        existing_doc = loaded
+
+    existing_servers = existing_doc.get('mcpServers')
+    if existing_servers is None:
+        servers_map: dict[str, Any] = {}
+    elif isinstance(existing_servers, dict):
+        servers_map = dict(existing_servers)
+    else:
+        raise ValueError(f'Expected "mcpServers" object in {cfg_path}')
+
+    preserved_servers = [k for k in servers_map.keys() if k != server_key]
+    previous_entry = servers_map.get(server_key)
+
+    if previous_entry == desired_entry:
+        return {
+            'path': str(cfg_path),
+            'server_key': server_key,
+            'action': 'unchanged',
+            'entry': desired_entry,
+            'preserved_servers': preserved_servers,
+        }
+
+    existed = server_key in servers_map
+    updated_doc = dict(existing_doc)
+    servers_map[server_key] = desired_entry
+    updated_doc['mcpServers'] = servers_map
+
+    if apply:
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_cfg = cfg_path.with_name(f'.{cfg_path.name}.{uuid.uuid4().hex[:8]}.tmp')
+        serialized = json.dumps(updated_doc, ensure_ascii=False, indent=2) + '\n'
+        with tmp_cfg.open('w', encoding='utf-8') as handle:
+            handle.write(serialized)
+            handle.flush()
+            os.fsync(handle.fileno())
+        tmp_cfg.replace(cfg_path)
+        action = 'updated' if existed else 'created'
+    else:
+        action = 'would_update' if existed else 'would_create'
+
+    res: dict[str, Any] = {
+        'path': str(cfg_path),
+        'server_key': server_key,
+        'action': action,
+        'entry': desired_entry,
+        'preserved_servers': preserved_servers,
+    }
+    if existed:
+        res['previous_entry'] = previous_entry
+    return res
+
+
 def sync_skills(
     *,
     source_dir: str | Path = DEFAULT_SOURCE_SKILLS,
@@ -68,6 +162,10 @@ def sync_skills(
     runtime_json_path: str | Path = DEFAULT_RUNTIME_JSON,
     runtime_root: str | Path | None = None,
     data_dir: str | Path | None = None,
+    sync_mcp: bool = False,
+    mcp_config_path: str | Path = DEFAULT_MCP_CONFIG,
+    mcp_python: str | Path | None = None,
+    studio_url: str = DEFAULT_STUDIO_URL,
 ) -> dict[str, Any]:
     """Plan or apply canonical skill symlinks without touching unrelated skills or runtime.json."""
     src_root = Path(source_dir).expanduser().resolve()
@@ -214,6 +312,22 @@ def sync_skills(
             else:
                 rt_status['action'] = 'would_update'
 
+    # Antigravity MCP config handling: untouched unless --sync-mcp is explicitly passed
+    mcp_status: dict[str, Any] = {
+        'path': str(Path(mcp_config_path).expanduser()),
+        'server_key': MCP_SERVER_KEY,
+        'action': 'untouched',
+    }
+    if sync_mcp:
+        mcp_status = sync_mcp_config(
+            mcp_config_path=mcp_config_path,
+            repo_root=Path(runtime_root).expanduser().resolve() if runtime_root else src_root.parent.resolve(),
+            python_executable=mcp_python,
+            studio_url=studio_url,
+            server_key=MCP_SERVER_KEY,
+            apply=apply,
+        )
+
     return {
         'ok': True,
         'mode': 'apply' if apply else 'dry_run',
@@ -223,6 +337,7 @@ def sync_skills(
         'counts': counts,
         'actions': actions,
         'runtime_json': rt_status,
+        'mcp_config': mcp_status,
     }
 
 
@@ -249,6 +364,11 @@ def _print_human(report: dict[str, Any]) -> None:
     if rt.get('data_dir'):
         reason = f' [{rt["data_dir_reason"]}]' if rt.get('data_dir_reason') else ''
         print(f'  data_dir: {rt["data_dir"]}{reason}')
+    mc = report.get('mcp_config') or {}
+    if mc:
+        print(f'  mcp_config ({mc.get("server_key")}): {mc.get("action")} ({mc.get("path")})')
+        if mc.get('preserved_servers'):
+            print(f'  preserved MCP servers: {", ".join(mc["preserved_servers"])}')
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -300,6 +420,27 @@ def main(argv: list[str] | None = None) -> int:
         help='Explicit data_dir override when --update-runtime is set (otherwise existing live data is preserved automatically).',
     )
     parser.add_argument(
+        '--sync-mcp',
+        action='store_true',
+        default=False,
+        help='Register/update sadeq-studio-video in ~/.gemini/config/mcp_config.json without touching other servers.',
+    )
+    parser.add_argument(
+        '--mcp-config',
+        default=str(DEFAULT_MCP_CONFIG),
+        help='Path to Antigravity mcp_config.json (only touched when --sync-mcp and --apply are both set).',
+    )
+    parser.add_argument(
+        '--mcp-python',
+        default=None,
+        help='Optional Python executable path to record in sadeq-studio-video MCP config (default: current Python).',
+    )
+    parser.add_argument(
+        '--studio-url',
+        default=DEFAULT_STUDIO_URL,
+        help=f'Loopback Studio URL for sadeq-studio-video MCP env (default: {DEFAULT_STUDIO_URL}).',
+    )
+    parser.add_argument(
         '--json',
         action='store_true',
         default=False,
@@ -316,6 +457,10 @@ def main(argv: list[str] | None = None) -> int:
             runtime_json_path=args.runtime_json,
             runtime_root=args.runtime_root,
             data_dir=args.data_dir,
+            sync_mcp=bool(args.sync_mcp),
+            mcp_config_path=args.mcp_config,
+            mcp_python=args.mcp_python,
+            studio_url=args.studio_url,
         )
     except (OSError, ValueError) as exc:
         if args.json:

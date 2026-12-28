@@ -44,13 +44,30 @@ try:
 except Exception:
     _style_packs = None
 
+try:
+    import sound_design_engine as _sound_design  # type: ignore
+except Exception:
+    _sound_design = None
+
+try:
+    import studio_taste_memory as _taste_memory  # type: ignore
+except Exception:
+    _taste_memory = None
+
+try:
+    import launch_local as _launch_local  # type: ignore
+except Exception:
+    _launch_local = None
+
 ROOT = Path(__file__).resolve().parent
 DEFAULT_RUNTIME_JSON = Path.home() / '.config' / 'sadeq-studio' / 'runtime.json'
 SERVER_NAME = 'sadeq-studio'
-SERVER_VERSION = '1.4.0'
+MCP_CONFIG_KEY = 'sadeq-studio-video'
+SERVER_VERSION = '1.6.0'
 SUPPORTED_PROTOCOL_VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')
 DEFAULT_PROTOCOL_VERSION = '2024-11-05'
 DEFAULT_STUDIO_URL = 'http://127.0.0.1:8794'
+_LOCAL_ONLY_TOOLS = {'search_sfx_library', 'audit_audio_with_ears'}
 
 _LOOPBACK_HOSTS = {'127.0.0.1', 'localhost', '::1'}
 _PROJECT_ID_RE = re.compile(r'^[a-f0-9]{12}$')
@@ -141,10 +158,109 @@ class StudioHTTPError(RuntimeError):
 class LoopbackStudioClient:
     """Thin stdlib HTTP client strictly locked to local loopback Sadeq Studio."""
 
-    def __init__(self, base_url: str | None = None, timeout: float = 60.0) -> None:
+    def __init__(
+        self,
+        base_url: str | None = None,
+        timeout: float = 60.0,
+        *,
+        auto_start: bool | None = None,
+        runtime_json_path: str | Path | None = None,
+    ) -> None:
         raw = base_url if base_url is not None else os.environ.get('SADEQ_STUDIO_URL', DEFAULT_STUDIO_URL)
         self.base_url = validate_loopback_url(raw)
         self.timeout = float(timeout)
+        self.runtime_json_path = Path(runtime_json_path).expanduser() if runtime_json_path is not None else None
+        parsed = urllib.parse.urlparse(self.base_url)
+        self.port = parsed.port or 8794
+        if auto_start is None:
+            env_flag = (os.environ.get('SADEQ_MCP_AUTO_START', '1') or '1').strip().lower()
+            self.auto_start = (env_flag not in ('0', 'false', 'no', 'off')) and (self.port == 8794)
+        else:
+            self.auto_start = bool(auto_start)
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self._last_health_check_at: float = 0.0
+        self._last_stale_warning: str | None = None
+
+    def _stale_warning_from_health(self, health: Any) -> str | None:
+        if not isinstance(health, dict) or _launch_local is None:
+            return None
+        disk = _launch_local.compute_code_signature(ROOT)
+        has_new_guard = 'code_signature' in health or 'stale' in health
+        if has_new_guard:
+            mem_sig = health.get('code_signature')
+            if health.get('stale') is True or (mem_sig and mem_sig != disk['code_signature']):
+                pid_note = f" (PID {health['pid']})" if health.get('pid') else ''
+                return (
+                    f'تحذير: السيرفر الشغّال على {self.base_url}{pid_note} يعمل على نسخة قديمة بالذاكرة '
+                    f'(running={mem_sig}, disk={disk["code_signature"]}). '
+                    'شغّل `python3 launch_local.py --restart` أو `python3 workflow.py restart-server` لتحديثه بأمان.'
+                )
+            return None
+        # Legacy real server detection (avoid false positives on minimal mock servers in tests)
+        if self.port == 8794 and 'builtin_style_packs' in health:
+            expected_builtin = len(_style_packs.STYLE_PACK_IDS) if _style_packs is not None else 12
+            if health.get('builtin_style_packs') != expected_builtin or not health.get('video_hub'):
+                return (
+                    f'تحذير: السيرفر الشغّال على {self.base_url} يعمل على نسخة قديمة بالذاكرة أقدم من الكود على القرص '
+                    f'(builtin_style_packs={health.get("builtin_style_packs")} بدل {expected_builtin}). '
+                    'شغّل `python3 launch_local.py --restart` أو `python3 workflow.py restart-server`.'
+                )
+        return None
+
+    def check_or_start_studio(self, *, force_check: bool = False, trigger: str = 'call') -> dict[str, Any]:
+        """Verify /api/health; auto-start local server if stopped, and detect stale in-memory code."""
+        now = time.monotonic()
+        if not force_check and self._last_health_check_at > 0 and (now - self._last_health_check_at) < 15.0:
+            return {
+                'ok': True,
+                'cached': True,
+                'stale': bool(self._last_stale_warning),
+                'warning': self._last_stale_warning,
+            }
+
+        self._last_health_check_at = now
+        try:
+            req = urllib.request.Request(f'{self.base_url}/api/health', headers={'Accept': 'application/json'})
+            with self._opener.open(req, timeout=2.5) as resp:
+                raw_bytes = resp.read()
+                health = json.loads(raw_bytes.decode('utf-8')) if raw_bytes else {}
+            warn = self._stale_warning_from_health(health)
+            self._last_stale_warning = warn
+            if warn:
+                print(f'[sadeq-studio-video] {warn}', file=sys.stderr, flush=True)
+            return {'ok': True, 'running': True, 'auto_started': False, 'stale': bool(warn), 'warning': warn, 'health': health}
+        except urllib.error.URLError:
+            if not self.auto_start or _launch_local is None:
+                return {'ok': False, 'running': False, 'auto_started': False, 'stale': False, 'warning': None}
+            print(
+                f'[sadeq-studio-video] Local Sadeq Studio unreachable at {self.base_url} ({trigger}); auto-starting server.py…',
+                file=sys.stderr,
+                flush=True,
+            )
+            started = _launch_local.start_studio_server(
+                port=self.port,
+                root=ROOT,
+                config_path=self.runtime_json_path,
+                wait_timeout=10.0,
+            )
+            self._last_stale_warning = None
+            self._last_health_check_at = time.monotonic()
+            print(
+                f'[sadeq-studio-video] Auto-started server.py PID {started.get("pid")} '
+                f'(v{started.get("studio_version")}, sig={started.get("code_signature")}) on {self.base_url}',
+                file=sys.stderr,
+                flush=True,
+            )
+            return {
+                'ok': bool(started.get('ok')),
+                'running': True,
+                'auto_started': True,
+                'stale': bool(started.get('stale', False)),
+                'warning': None,
+                'health': started.get('health'),
+            }
+        except Exception:
+            return {'ok': False, 'running': False, 'auto_started': False, 'stale': False, 'warning': None}
 
     def request(
         self,
@@ -153,6 +269,7 @@ class LoopbackStudioClient:
         data: dict[str, Any] | None = None,
         *,
         timeout: float | None = None,
+        _retry_after_start: bool = True,
     ) -> Any:
         if not path.startswith('/'):
             path = '/' + path
@@ -170,7 +287,7 @@ class LoopbackStudioClient:
 
         req = urllib.request.Request(url, data=body, headers=headers, method=method.upper())
         try:
-            with urllib.request.urlopen(req, timeout=timeout or self.timeout) as resp:
+            with self._opener.open(req, timeout=timeout or self.timeout) as resp:
                 raw_bytes = resp.read()
                 if not raw_bytes:
                     return {}
@@ -186,11 +303,19 @@ class LoopbackStudioClient:
                         msg = str(payload.get('error') or payload.get('message') or msg)
                 except Exception:
                     msg = raw_err.decode('utf-8', errors='replace')[:400] or msg
+            if exc.code == 404 and path != '/api/health':
+                status = self.check_or_start_studio(force_check=True, trigger='http_404')
+                if status.get('warning'):
+                    msg = f"{msg} — {status['warning']}"
             raise StudioHTTPError(exc.code, msg, payload) from exc
         except urllib.error.URLError as exc:
+            if _retry_after_start and self.auto_start and _launch_local is not None:
+                started = self.check_or_start_studio(force_check=True, trigger='request_retry')
+                if started.get('running'):
+                    return self.request(method, path, data, timeout=timeout, _retry_after_start=False)
             raise RuntimeError(
                 f'Local Sadeq Studio server is unreachable at {self.base_url}. '
-                'Start `python3 server.py --port 8794` from the verified Studio runtime.'
+                'Start `python3 launch_local.py --restart` or `python3 server.py --port 8794` from the verified Studio runtime.'
             ) from exc
 
     def get(self, path: str, *, timeout: float | None = None) -> Any:
@@ -1204,7 +1329,7 @@ TOOLS: list[dict[str, Any]] = [
             'properties': {
                 'status': {
                     'type': 'string',
-                    'enum': ['all', 'needs_review', 'in_progress', 'pending_send', 'ready', 'complete'],
+                    'enum': ['all', 'needs_review', 'in_progress', 'approved', 'rejected', 'archived', 'pending_send', 'ready', 'complete'],
                     'default': 'all',
                     'description': 'Optional workflow status filter (default "all").',
                 },
@@ -1241,7 +1366,7 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 'workflow_status': {
                     'type': 'string',
-                    'enum': ['in_progress', 'needs_review', 'ready', 'complete'],
+                    'enum': ['in_progress', 'needs_review', 'approved', 'rejected', 'ready', 'complete'],
                     'description': 'Optional new workflow status.',
                 },
                 'source_chat': {
@@ -1258,6 +1383,108 @@ TOOLS: list[dict[str, Any]] = [
                     'type': 'boolean',
                     'default': False,
                     'description': 'Set true to remove an existing source_chat link.',
+                },
+            },
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'search_sfx_library',
+        'description': (
+            'Search Sadeq Studio\'s local real-SFX libraries (24 organic editorial Foley WAVs in studio-v4-editorial '
+            '+ 320 CC0 48kHz/24-bit WAVs in wyzowl-sfx-kit + 18 ElevenLabs studio-v3 Foley WAVs) using Arabic or English '
+            'visual-moment descriptions. Supports text_animation pairing (e.g. typewriter -> soft keystrokes, NEVER whoosh!) '
+            'and returns exact sync_at_sec, under_voiceover_db, use_for, avoid_for warnings, and directly usable cue IDs.'
+        ),
+        'inputSchema': {
+            'type': 'object',
+            'required': ['query'],
+            'properties': {
+                'query': {
+                    'type': 'string',
+                    'description': 'Visual moment or SFX description in Arabic or English (e.g. "كتابة تايبرايتر", "تقليب صفحة", "انتقال ناعم").',
+                },
+                'category': {
+                    'type': 'string',
+                    'description': 'Optional category filter (e.g. "writing_typewriter", "paper_editorial", "organic_scene_foley", "musical_organic_accents", "whooshes").',
+                },
+                'text_animation': {
+                    'type': 'string',
+                    'enum': ['typewriter', 'pen_write', 'split_reveal', 'mask_rise', 'word_stagger', 'focus_expand', 'editorial_anchor', 'book_plate', 'whisper_hold'],
+                    'description': 'Optional Arabic text animation type — enforces matched subtle SFX and forbids mismatched sounds (e.g. no whoosh on typewriter).',
+                },
+                'duration_sec': {
+                    'type': 'number',
+                    'description': 'Optional duration of the visual movement in seconds to match ideal fits_seconds.',
+                },
+                'under_voiceover': {
+                    'type': 'boolean',
+                    'default': False,
+                    'description': 'Set true when the SFX sits underneath spoken voiceover (penalizes harsh sounds and returns under_voiceover_db).',
+                },
+                'avoid_terms': {
+                    'type': 'array',
+                    'items': {'type': 'string'},
+                    'description': 'Optional contexts to avoid (checked against each sound\'s avoid_for rules).',
+                },
+                'library': {
+                    'type': 'string',
+                    'enum': ['all', 'editorial', 'wyzowl', 'studio-v3'],
+                    'default': 'all',
+                    'description': 'Which local library to search (default "all").',
+                },
+                'limit': {
+                    'type': 'integer',
+                    'minimum': 1,
+                    'maximum': 25,
+                    'default': 6,
+                    'description': 'Maximum number of ranked picks to return.',
+                },
+            },
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'audit_audio_with_ears',
+        'description': (
+            'Give the agent real offline AI Ears (Earshot CLAP + AudioSet listening models) to hear and critique '
+            'any local audio file or exported video strictly read-only. Supports mode="status" (check earshot & '
+            'library health), "full" (describe + realness + launch-film critique in one warm run), "realness" '
+            '(detect real studio recording vs synthetic beep), "describe", "critique", "timeline", "match", or "ab".'
+        ),
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'mode': {
+                    'type': 'string',
+                    'enum': ['full', 'describe', 'realness', 'critique', 'timeline', 'match', 'ab', 'status'],
+                    'default': 'full',
+                    'description': 'Listening mode (default "full"). Use "status" without media_path to inspect ears & SFX libraries.',
+                },
+                'media_path': {
+                    'type': 'string',
+                    'description': 'Absolute path to local audio/video file (.wav, .mp3, .mp4, .mov) to listen to read-only.',
+                },
+                'video_path': {
+                    'type': 'string',
+                    'description': 'Optional video file path for cut-to-SFX sync scoring when media_path is a separate WAV.',
+                },
+                'query': {
+                    'type': 'string',
+                    'description': 'Plain-English target sound description (required for mode="match", optional for mode="ab").',
+                },
+                'alts': {
+                    'type': 'array',
+                    'items': {'type': 'string'},
+                    'description': 'Optional contrasting alternative sound descriptions for mode="match".',
+                },
+                'compare_path': {
+                    'type': 'string',
+                    'description': 'Second audio/video path for side-by-side listening comparison (required for mode="ab").',
+                },
+                'sheet_out_path': {
+                    'type': 'string',
+                    'description': 'Optional output PNG path for an annotated Earshot audio+frame visual sheet.',
                 },
             },
             'additionalProperties': False,
@@ -1330,7 +1557,7 @@ def _extract_safe_zones(record: dict[str, Any] | None) -> dict[str, Any]:
 
 
 class SadeqStudioMCPServer:
-    """MCP JSON-RPC 2.0 server dispatching 23 tools to local loopback Sadeq Studio."""
+    """MCP JSON-RPC 2.0 server dispatching 28 tools to local loopback Sadeq Studio."""
 
     def __init__(
         self,
@@ -1339,11 +1566,20 @@ class SadeqStudioMCPServer:
         data_dir: str | Path | None = None,
         runtime_json_path: str | Path | None = None,
         timeout: float = 60.0,
+        auto_start: bool | None = None,
     ) -> None:
-        self.client = LoopbackStudioClient(base_url=base_url, timeout=timeout)
+        self.client = LoopbackStudioClient(
+            base_url=base_url,
+            timeout=timeout,
+            auto_start=auto_start,
+            runtime_json_path=runtime_json_path,
+        )
         self.explicit_data_dir = Path(data_dir).expanduser().resolve() if data_dir else None
         self.runtime_json_path = Path(runtime_json_path).expanduser() if runtime_json_path is not None else None
         self._tool_map = {t['name']: t for t in TOOLS}
+
+    def ensure_studio_ready(self, *, force_check: bool = False, trigger: str = 'call') -> dict[str, Any]:
+        return self.client.check_or_start_studio(force_check=force_check, trigger=trigger)
 
     def _editor_url(self, pid: str, work_id: str | None = None) -> str:
         base = f'{self.client.base_url}/?project={pid}'
@@ -1518,6 +1754,10 @@ class SadeqStudioMCPServer:
             'assets_evidence': evidence,
             'job': proj_resp.get('job', {}) if isinstance(proj_resp, dict) else {},
             'editor_url': self._editor_url(pid, active_work_id),
+            'sadeq_taste_rules': (
+                _taste_memory.compact_prompt_summary(self._resolve_data_dir(project=p))
+                if _taste_memory is not None else None
+            ),
         }
 
     def _tool_list_style_packs(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -1529,16 +1769,22 @@ class SadeqStudioMCPServer:
         if args.get('include_details'):
             params['details'] = '1'
         qs = ('?' + urllib.parse.urlencode(params)) if params else ''
+        taste_digest = (
+            _taste_memory.compact_prompt_summary(self._resolve_data_dir())
+            if _taste_memory is not None else None
+        )
         try:
             res = self.client.get(f'/api/style-packs{qs}')
             if isinstance(res, dict):
                 res.setdefault('ok', True)
                 if pid:
                     res.setdefault('project_id', pid)
+                if taste_digest is not None:
+                    res.setdefault('sadeq_taste_rules', taste_digest)
                 return res
             if isinstance(res, list):
-                return {'ok': True, 'project_id': pid, 'count': len(res), 'style_packs': res}
-            return {'ok': True, 'project_id': pid, 'style_packs': []}
+                return {'ok': True, 'project_id': pid, 'count': len(res), 'style_packs': res, 'sadeq_taste_rules': taste_digest}
+            return {'ok': True, 'project_id': pid, 'style_packs': [], 'sadeq_taste_rules': taste_digest}
         except StudioHTTPError as exc:
             if exc.status != 404 or _style_packs is None:
                 raise
@@ -1546,7 +1792,7 @@ class SadeqStudioMCPServer:
                 include_details=bool(args.get('include_details', False)),
                 data_dir=self._resolve_data_dir(),
             )
-            return {'ok': True, 'project_id': pid, 'count': len(packs), 'style_packs': packs}
+            return {'ok': True, 'project_id': pid, 'count': len(packs), 'style_packs': packs, 'sadeq_taste_rules': taste_digest}
 
     def _tool_list_fonts(self, args: dict[str, Any]) -> dict[str, Any]:
         res = self.client.get('/api/fonts')
@@ -2408,12 +2654,57 @@ class SadeqStudioMCPServer:
         out['review_url'] = self._review_url(pid, wid)
         return out
 
+    def _tool_search_sfx_library(self, args: dict[str, Any]) -> dict[str, Any]:
+        if _sound_design is None:
+            raise RuntimeError('sound_design_engine module is unavailable')
+        query = str(args.get('query') or '').strip()
+        if not query:
+            raise ValueError('query is required')
+        return _sound_design.choose_sfx_for_moment(
+            query,
+            category=args.get('category'),
+            duration_sec=args.get('duration_sec'),
+            under_voiceover=bool(args.get('under_voiceover', False)),
+            avoid_terms=args.get('avoid_terms'),
+            library=str(args.get('library') or 'all'),
+            limit=int(args.get('limit', 6)),
+            text_animation=args.get('text_animation'),
+            data_dir=self._resolve_data_dir(),
+        )
+
+    def _tool_audit_audio_with_ears(self, args: dict[str, Any]) -> dict[str, Any]:
+        if _sound_design is None:
+            raise RuntimeError('sound_design_engine module is unavailable')
+        mode = str(args.get('mode') or 'full').strip().lower()
+        if mode == 'status':
+            return _sound_design.earshot_status(data_dir=self._resolve_data_dir())
+        media_path = str(args.get('media_path') or '').strip()
+        if not media_path:
+            raise ValueError('media_path is required unless mode="status"')
+        return _sound_design.audit_audio_with_ears(
+            media_path,
+            mode=mode,
+            video_path=args.get('video_path'),
+            query=args.get('query'),
+            alts=args.get('alts'),
+            compare_path=args.get('compare_path'),
+            sheet_out_path=args.get('sheet_out_path'),
+        )
+
     def call_tool(self, name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
         if name not in self._tool_map:
             raise KeyError(f'Unknown tool: {name}')
         args = arguments if isinstance(arguments, dict) else {}
+        stale_warning: str | None = None
+        if name not in _LOCAL_ONLY_TOOLS:
+            status = self.client.check_or_start_studio(trigger=f'tool:{name}')
+            stale_warning = status.get('warning')
         handler = getattr(self, f'_tool_{name}')
-        return handler(args)
+        result = handler(args)
+        if stale_warning and isinstance(result, dict) and '_server_warning' not in result:
+            result = dict(result)
+            result['_server_warning'] = stale_warning
+        return result
 
     # --- JSON-RPC 2.0 Protocol Dispatch ---
 
@@ -2616,6 +2907,11 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(f'[sadeq-studio-mcp] {exc}', file=sys.stderr)
         return 2
+
+    try:
+        server.ensure_studio_ready(force_check=True, trigger='startup')
+    except Exception as exc:
+        print(f'[sadeq-studio-video] startup health check notice: {exc}', file=sys.stderr, flush=True)
 
     server.serve_stdio()
     return 0

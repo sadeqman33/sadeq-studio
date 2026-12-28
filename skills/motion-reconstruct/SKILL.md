@@ -11,10 +11,10 @@ Read `../sadeq-studio/references/execution.md` and `../sadeq-studio/references/c
 
 ## The 5-step closed-loop workflow
 
-### 1. Forensically dissect the reference (keep reference video cached)
+### 1. Forensically dissect the reference (keep & WATCH the actual reference video!)
 Call `analyze_reference_link` (`POST /api/reference-gateway/analyze` or `workflow.py analyze-link --keep-video`) on the public unauthenticated URL, read-only local clip, or project asset:
-- Pass `keep_video: true` whenever closed-loop parity verification will follow so `source_ref.mp4` stays cached read-only under `<SADEQ_DATA_DIR>/.render-cache/reference-gateway/<ref_id>/`.
-- Visually inspect both returned sheets (`hook_strip_path` `0–6 s @ 2 fps` and `contact_sheet_path`).
+- **MANDATORY:** Pass `keep_video: true` so `source_ref.mp4` stays cached read-only under `<SADEQ_DATA_DIR>/.render-cache/reference-gateway/<ref_id>/`, AND **watch the actual `source_ref.mp4` frames & audio** alongside `hook_strip_path` & `contact_sheet_path`. Never design a clone purely from palette/FPS JSON metadata!
+- Check Sadeq's permanent taste ledger (`workflow.py taste-show`) before building: if the source features a real 3D smartphone/device, environmental billboard, or floating 3D card universe, build genuine Three.js PBR hardware (`studio_3d_kit.mjs`) + `ae_motion_kit.js` Easy-In/Out keyframes + `render_shutter_3d.mjs` (180° shutter blur) — NEVER flat 2D rounded-rectangle mockups!
 - Extract the concrete editing DNA:
   - **Pacing & cuts:** ASL, hook ASL, climax min shot, hold ratio.
   - **Easing & motion physics:** distinguish `snap_cut`, `easeOutCubic_decel` (fast entry + crisp settle), `easeInCubic_accel` (whip build-up), `easeInOut_bell`, `spring_overshoot` (elastic bounce), and `sustained_motion`.

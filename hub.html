@@ -15,73 +15,118 @@
         <img src="/logo.png" alt="Sadeq Studio" class="brand-logo">
       </a>
       <div class="brand-text">
-        <div class="eyebrow">SADEQ STUDIO · VIDEO HUB</div>
-        <h1>مكتبة كل الفيديوهات</h1>
+        <h1>مكتبة الفيديوهات</h1>
+        <span class="brand-sub" dir="ltr">SADEQ STUDIO · HUB</span>
       </div>
     </div>
 
     <div class="hub-search-wrap">
+      <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="7"></circle>
+        <path d="m20 20-3.5-3.5"></path>
+      </svg>
       <input id="hubSearch" type="search" placeholder="ابحث بعنوان الفيديو، المشروع، أو الستايل…" aria-label="البحث في الفيديوهات">
     </div>
 
+    <div class="hub-telemetry" aria-label="حالة التخزين والدرايف">
+      <div id="hubStorageBadge" class="telemetry-pill storage-pill" title="إجمالي المساحة التي يشغلها Sadeq Studio على جهازك">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
+          <path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"></path>
+          <path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"></path>
+        </svg>
+        <span id="hubStorageText">مساحة Sadeq Studio: —</span>
+      </div>
+
+      <div id="hubFileSizeBadge" class="telemetry-pill filesize-pill" title="حجم الملفات المعروضة حالياً (أو حجم الفيديو عند التمرير عليه)">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+          <path d="M7 4v16M17 4v16M3 9h4M17 9h4M3 15h4M17 15h4"></path>
+        </svg>
+        <span id="hubFileSizeText">حجم الملفات: —</span>
+      </div>
+
+      <div id="hubDriveBadge" class="telemetry-pill drive-pill" data-connected="false" title="حالة ربط Google Drive وتوجيه المشاريع">
+        <span class="drive-dot" aria-hidden="true"></span>
+        <span id="hubDriveText" dir="ltr">Drive: sadeqman44 · Sadeq Studio + MS Group Hub</span>
+      </div>
+    </div>
+
     <div class="hub-header-actions">
-      <button id="hubRefreshBtn" type="button" class="btn ghost" title="تحديث القائمة">↻ تحديث</button>
-      <a class="btn primary" href="/">▣ فتح المحرر</a>
+      <button id="hubRefreshBtn" type="button" class="btn ghost icon-text" title="تحديث القائمة وحساب المساحة">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+          <path d="M21 3v6h-6"></path>
+        </svg>
+        <span>تحديث</span>
+      </button>
+      <a class="btn primary" href="/">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+          <path d="M9 4v16"></path>
+        </svg>
+        <span>فتح المحرر</span>
+      </a>
     </div>
   </header>
 
   <div class="hub-shell">
     <aside class="hub-sidebar" aria-label="المشاريع والقنوات">
-      <div class="side-section-label">المشاريع · القنوات</div>
-      <div id="channelList" class="channel-list" role="navigation" aria-label="تصفية حسب المشروع"></div>
-
-      <hr class="side-divider">
-
-      <div class="side-section-label">ملخص المراجعة</div>
-      <div class="summary-grid" id="hubSummaryCards">
-        <div class="summary-card needs">
-          <strong id="sumNeedsReview">0</strong>
-          <span>يحتاج مراجعة</span>
-        </div>
-        <div class="summary-card queued">
-          <strong id="sumPendingSend">0</strong>
-          <span>بانتظار الإيجنت</span>
-        </div>
-        <div class="summary-card ready">
-          <strong id="sumReady">0</strong>
-          <span>جاهز</span>
-        </div>
-        <div class="summary-card done">
-          <strong id="sumComplete">0</strong>
-          <span>مكتمل</span>
-        </div>
+      <div class="side-head">
+        <span class="side-section-label">المشاريع والقنوات</span>
+        <span id="channelTotalBadge" class="pill">0</span>
       </div>
-
+      <div id="channelList" class="channel-list" role="navigation" aria-label="تصفية حسب المشروع"></div>
       <p class="side-footnote">
-        كل فيديو يتصدّر ينزل هنا تلقائياً بحالة «يحتاج مراجعة» — ما يضيع أي فيديو بين المحادثات، وكل شي يبقى محلياً على جهازك.
+        ملفات المصدر تبقى للقراءة فقط دائماً. الأرشفة تتحقق من تطابق SHA-256 قبل تنظيف نسخة التصدير الثقيلة.
       </p>
     </aside>
 
     <main class="hub-main">
-      <div class="status-bar" id="statusTabs" role="tablist" aria-label="تصفية حسب الحالة">
-        <button type="button" class="status-tab active" data-status="all" role="tab" aria-selected="true">
-          الكل <span id="cntAll" class="pill">0</span>
-        </button>
-        <button type="button" class="status-tab" data-status="needs_review" role="tab" aria-selected="false">
-          <i class="sdot st-needs_review"></i>يحتاج مراجعة <span id="cntNeedsReview" class="pill">0</span>
-        </button>
-        <button type="button" class="status-tab" data-status="in_progress" role="tab" aria-selected="false">
-          <i class="sdot st-in_progress"></i>قيد العمل <span id="cntInProgress" class="pill">0</span>
-        </button>
-        <button type="button" class="status-tab" data-status="pending_send" role="tab" aria-selected="false">
-          <i class="sdot st-pending"></i>بانتظار الإيجنت <span id="cntPendingSend" class="pill">0</span>
-        </button>
-        <button type="button" class="status-tab" data-status="ready" role="tab" aria-selected="false">
-          <i class="sdot st-ready"></i>جاهز <span id="cntReady" class="pill">0</span>
-        </button>
-        <button type="button" class="status-tab" data-status="complete" role="tab" aria-selected="false">
-          <i class="sdot st-complete"></i>مكتمل <span id="cntComplete" class="pill">0</span>
-        </button>
+      <div class="hub-toolbar">
+        <div class="status-bar" id="statusTabs" role="tablist" aria-label="تصفية حسب الحالة">
+          <button type="button" class="status-tab active" data-status="all" role="tab" aria-selected="true">
+            الكل <span id="cntAll" class="pill">0</span>
+          </button>
+          <button type="button" class="status-tab" data-status="needs_review" role="tab" aria-selected="false">
+            <i class="sdot st-needs_review"></i>بانتظار المراجعة <span id="cntNeedsReview" class="pill">0</span>
+          </button>
+          <button type="button" class="status-tab" data-status="approved" role="tab" aria-selected="false">
+            <i class="sdot st-approved"></i>موافق عليه <span id="cntApproved" class="pill">0</span>
+          </button>
+          <button type="button" class="status-tab" data-status="rejected" role="tab" aria-selected="false">
+            <i class="sdot st-rejected"></i>مرفوض <span id="cntRejected" class="pill">0</span>
+          </button>
+          <button type="button" class="status-tab" data-status="archived" role="tab" aria-selected="false">
+            <i class="sdot st-archived"></i>مؤرشف بالدرايف <span id="cntArchived" class="pill">0</span>
+          </button>
+          <button type="button" class="status-tab" data-status="in_progress" role="tab" aria-selected="false">
+            <i class="sdot st-in_progress"></i>قيد العمل <span id="cntInProgress" class="pill">0</span>
+          </button>
+        </div>
+
+        <div class="hub-toolbar-controls">
+          <select id="hubProjectSelect" class="project-select" aria-label="تصفية حسب المشروع">
+            <option value="all">كل المشاريع</option>
+          </select>
+
+          <button id="driveSetupBtn" type="button" class="btn small ghost" title="إنشاء وتنظيم فولدرات المشاريع داخل Google Drive بدون لمس الملفات الحالية">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"></path>
+            </svg>
+            <span>تنظيم فولدرات الدرايف</span>
+          </button>
+
+          <button id="archiveApprovedBtn" type="button" class="btn small drive-bulk-btn" title="أرشفة كل الفيديوهات الموافق عليها إلى Google Drive وتنظيف نسخ MP4 الثقيلة بعد التحقق">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 13V3"></path>
+              <path d="m8 7 4-4 4 4"></path>
+              <path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"></path>
+              <path d="M8 17h8"></path>
+            </svg>
+            <span id="archiveApprovedLabel">أرشفة الموافق عليها وتنظيف المساحة</span>
+          </button>
+        </div>
       </div>
 
       <div id="hubError" class="hub-error" role="alert" hidden></div>
@@ -89,7 +134,10 @@
       <section id="videoGrid" class="video-grid" aria-label="قائمة الفيديوهات"></section>
 
       <div id="hubEmpty" class="hub-empty" hidden>
-        <span class="empty-icon" aria-hidden="true">◎</span>
+        <svg class="empty-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="4" width="20" height="16" rx="3"></rect>
+          <path d="m10 9 5 3-5 3Z"></path>
+        </svg>
         <b id="hubEmptyTitle">ماكو فيديوهات مطابقة حالياً</b>
         <p id="hubEmptyDesc">جرّب تغيّر الفلتر أو افتح مشروع بالمحرر وصدّر أول نسخة حتى تنزل هنا تلقائياً.</p>
         <a class="btn primary" href="/">فتح المحرر</a>

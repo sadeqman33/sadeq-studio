@@ -42,16 +42,22 @@ NOTE_STATUSES: tuple[str, ...] = ('open', 'resolved')
 WORKFLOW_STATUSES: tuple[str, ...] = (
     'in_progress',
     'needs_review',
+    'approved',
+    'rejected',
     'ready',
     'complete',
 )
 
 WORKFLOW_STATUS_LABELS_AR: dict[str, str] = {
     'in_progress': 'قيد العمل',
-    'needs_review': 'يحتاج مراجعة',
+    'needs_review': 'بانتظار المراجعة',
+    'approved': 'موافق عليه',
+    'rejected': 'مرفوض',
     'ready': 'جاهز',
     'complete': 'مكتمل',
 }
+
+DECISION_VALUES: tuple[str, ...] = ('approved', 'rejected')
 
 _SAFE_CHAT_URL_SCHEMES = ('http://', 'https://', 'conversation://', 'codex://', 'cursor://', 'claude://')
 
@@ -125,6 +131,10 @@ def _empty_review(pid: str, wid: str) -> dict[str, Any]:
         'approved': False,
         'approved_at': None,
         'approved_export': None,
+        'decision': None,
+        'decision_reason': None,
+        'decision_at': None,
+        'drive_archive': None,
         'workflow_status': None,
         'status_updated_at': None,
         'last_export_version': None,
@@ -177,6 +187,19 @@ def _normalize_review_data(raw: Any, pid: str, wid: str) -> dict[str, Any]:
     except ValueError:
         sc_clean = None
     ps = raw.get('pending_send') if isinstance(raw.get('pending_send'), dict) else None
+    raw_dec = raw.get('decision')
+    if raw_dec in DECISION_VALUES:
+        decision = str(raw_dec)
+    elif bool(raw.get('approved', False)):
+        decision = 'approved'
+    elif wf == 'rejected':
+        decision = 'rejected'
+    else:
+        decision = None
+    dec_reason = raw.get('decision_reason')
+    clean_reason = str(dec_reason).strip()[:1000] if isinstance(dec_reason, str) and dec_reason.strip() else None
+    da_raw = raw.get('drive_archive')
+    drive_archive = copy.deepcopy(da_raw) if isinstance(da_raw, dict) else None
     return {
         'schema_version': int(raw.get('schema_version') or SCHEMA_VERSION),
         'project_id': str(raw.get('project_id') or pid),
@@ -184,6 +207,10 @@ def _normalize_review_data(raw: Any, pid: str, wid: str) -> dict[str, Any]:
         'approved': bool(raw.get('approved', False)),
         'approved_at': raw.get('approved_at'),
         'approved_export': raw.get('approved_export'),
+        'decision': decision,
+        'decision_reason': clean_reason,
+        'decision_at': raw.get('decision_at') or (raw.get('approved_at') if decision == 'approved' else None),
+        'drive_archive': drive_archive,
         'workflow_status': wf,
         'status_updated_at': raw.get('status_updated_at'),
         'last_export_version': raw.get('last_export_version'),
@@ -837,23 +864,93 @@ def set_approval(
     """Approve or un-approve a work (locally only — never triggers external publication)."""
     review = load_review(data_dir, pid, wid)
     is_approved = bool(approved)
+    now = _now_iso()
     review['approved'] = is_approved
     if is_approved:
-        review['approved_at'] = _now_iso()
+        review['approved_at'] = now
         review['approved_export'] = (
             str(export_version).strip()[:80]
             if isinstance(export_version, str) and export_version.strip()
             else review.get('approved_export')
         )
-        if review.get('workflow_status') in (None, 'in_progress', 'needs_review'):
-            review['workflow_status'] = 'ready'
-            review['status_updated_at'] = _now_iso()
+        review['decision'] = 'approved'
+        review['decision_at'] = now
+        if review.get('workflow_status') in (None, 'in_progress', 'needs_review', 'rejected'):
+            review['workflow_status'] = 'approved'
+            review['status_updated_at'] = now
     else:
         review['approved_at'] = None
         review['approved_export'] = None
-        if review.get('workflow_status') == 'ready':
+        if review.get('decision') == 'approved':
+            review['decision'] = None
+            review['decision_at'] = None
+            review['decision_reason'] = None
+        if review.get('workflow_status') in ('ready', 'approved'):
             review['workflow_status'] = 'needs_review'
-            review['status_updated_at'] = _now_iso()
+            review['status_updated_at'] = now
+    return _save_review(data_dir, pid, wid, review)
+
+
+def set_decision(
+    data_dir: str | Path,
+    pid: str,
+    wid: str,
+    decision: str | None,
+    *,
+    reason: str | None = None,
+    export_version: str | None = None,
+) -> dict[str, Any]:
+    """Record an explicit Approve / Reject / Clear decision on a work atomically."""
+    raw = '' if decision is None else str(decision).strip().lower()
+    now = _now_iso()
+    clean_reason = str(reason).strip()[:1000] if isinstance(reason, str) and reason.strip() else None
+    review = load_review(data_dir, pid, wid)
+
+    if raw in ('approve', 'approved'):
+        review['decision'] = 'approved'
+        review['decision_reason'] = clean_reason
+        review['decision_at'] = now
+        review['approved'] = True
+        review['approved_at'] = now
+        if isinstance(export_version, str) and export_version.strip():
+            review['approved_export'] = export_version.strip()[:80]
+        review['workflow_status'] = 'approved'
+        review['status_updated_at'] = now
+        review['pending_send'] = None
+    elif raw in ('reject', 'rejected'):
+        review['decision'] = 'rejected'
+        review['decision_reason'] = clean_reason
+        review['decision_at'] = now
+        review['approved'] = False
+        review['approved_at'] = None
+        review['approved_export'] = None
+        review['workflow_status'] = 'rejected'
+        review['status_updated_at'] = now
+    elif raw in ('', 'clear', 'reset', 'none', 'null'):
+        review['decision'] = None
+        review['decision_reason'] = None
+        review['decision_at'] = None
+        review['approved'] = False
+        review['approved_at'] = None
+        review['approved_export'] = None
+        if review.get('workflow_status') in ('approved', 'rejected'):
+            review['workflow_status'] = 'needs_review'
+            review['status_updated_at'] = now
+    else:
+        raise ValueError(f'القرار غير صالح: {decision!r} — المسموح: approve أو reject أو clear')
+
+    return _save_review(data_dir, pid, wid, review)
+
+
+def record_drive_archive(
+    data_dir: str | Path,
+    pid: str,
+    wid: str,
+    archive_meta: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Persist verified Google Drive archive metadata onto the work's review store atomically."""
+    review = load_review(data_dir, pid, wid)
+    review['drive_archive'] = copy.deepcopy(archive_meta) if isinstance(archive_meta, dict) else None
     return _save_review(data_dir, pid, wid, review)
 
 
@@ -872,9 +969,22 @@ def set_workflow_status(
         clean_st = str(workflow_status).strip().lower()
         if clean_st not in WORKFLOW_STATUSES:
             raise ValueError(f'حالة العمل غير صالحة: {workflow_status!r} — المسموح: {WORKFLOW_STATUSES}')
+        now = _now_iso()
         review['workflow_status'] = clean_st
-        review['status_updated_at'] = _now_iso()
-        if clean_st in ('ready', 'complete'):
+        review['status_updated_at'] = now
+        if clean_st == 'approved':
+            review['decision'] = 'approved'
+            review['decision_at'] = review.get('decision_at') or now
+            review['approved'] = True
+            review['approved_at'] = review.get('approved_at') or now
+            review['pending_send'] = None
+        elif clean_st == 'rejected':
+            review['decision'] = 'rejected'
+            review['decision_at'] = now
+            review['approved'] = False
+            review['approved_at'] = None
+            review['approved_export'] = None
+        elif clean_st in ('ready', 'complete'):
             review['pending_send'] = None
     if clear_source_chat:
         review['source_chat'] = None

@@ -302,6 +302,7 @@
   }
 
   // --- Browser Controller ---
+  const SVG_NS = 'http://www.w3.org/2000/svg';
   const $ = (id) => document.getElementById(id);
 
   const els = {
@@ -313,10 +314,31 @@
     projectBadge: $('projectBadge'),
     stylePackBadge: $('stylePackBadge'),
     approvalBadge: $('approvalBadge'),
-    workflowStatusSelect: $('workflowStatusSelect'),
+    studioStorageBadge: $('reviewStudioStorageBadge'),
+    studioStorageText: $('reviewStudioStorageText'),
+    headerFileSizeBadge: $('reviewHeaderFileSizeBadge'),
+    headerFileSizeText: $('reviewHeaderFileSizeText'),
     openSourceChatBtn: $('openSourceChatBtn'),
     openSourceChatLabel: $('openSourceChatLabel'),
+    downloadMp4Btn: $('downloadMp4Btn'),
+    openTimelineBtn: $('openTimelineBtn'),
+
+    driveTargetPill: $('driveTargetPill'),
+    driveTargetText: $('driveTargetText'),
+    localSizePill: $('localSizePill'),
+    approveBtn: $('approveBtn'),
+    approveBtnLabel: $('approveBtnLabel'),
+    rejectBtn: $('rejectBtn'),
+    rejectBtnLabel: $('rejectBtnLabel'),
+    archiveDriveBtn: $('archiveDriveBtn'),
+    archiveDriveLabel: $('archiveDriveLabel'),
+    fastDeleteBtn: $('fastDeleteBtn'),
+    fastDeleteLabel: $('fastDeleteLabel'),
+
+    copyPromptBtn: $('copyPromptBtn'),
+    openCountBadge: $('openCountBadge'),
     queueSendBtn: $('queueSendBtn'),
+
     voiceRecordBtn: $('voiceRecordBtn'),
     voiceRecordLabel: $('voiceRecordLabel'),
     voiceReviewHint: $('voiceReviewHint'),
@@ -327,12 +349,7 @@
     voiceAcceptSendBtn: $('voiceAcceptSendBtn'),
     voiceRedoBtn: $('voiceRedoBtn'),
     voiceDiscardBtn: $('voiceDiscardBtn'),
-    copyPromptBtn: $('copyPromptBtn'),
-    openCountBadge: $('openCountBadge'),
-    approveBtn: $('approveBtn'),
-    approveBtnLabel: $('approveBtnLabel'),
-    downloadMp4Btn: $('downloadMp4Btn'),
-    openTimelineBtn: $('openTimelineBtn'),
+
     liveJobBanner: $('liveJobBanner'),
     liveJobText: $('liveJobText'),
     errorBanner: $('errorBanner'),
@@ -405,11 +422,6 @@
     tabAllCount: $('tabAllCount'),
     notesList: $('notesList'),
     agentPromptPreview: $('agentPromptPreview'),
-    copyPromptInlineBtn: $('copyPromptInlineBtn'),
-
-    footerCopyPromptBtn: $('footerCopyPromptBtn'),
-    footerDownloadBtn: $('footerDownloadBtn'),
-    footerTimelineBtn: $('footerTimelineBtn'),
 
     resolveDialog: $('resolveDialog'),
     resolveForm: $('resolveForm'),
@@ -433,6 +445,20 @@
     compareBeforeVersion: null,
     compareAfterVersion: null,
     work: null,
+    decision: null,
+    workflowStatus: 'needs_review',
+    workflowStatusAr: '',
+    localSizeBytes: 0,
+    localSizeMb: 0,
+    exportsSizeBytes: 0,
+    exportsSizeMb: 0,
+    localMp4Exists: false,
+    latestExportSizeBytes: 0,
+    latestExportSizeMb: 0,
+    studioStorage: null,
+    driveTarget: null,
+    driveArchive: null,
+    isArchived: false,
     review: {
       schema_version: 1,
       project_id: '',
@@ -452,7 +478,7 @@
     currentTime: 0,
     duration: 0,
     draftCategory: 'general',
-    draftPin: null, // { x, y }
+    draftPin: null,
     filter: 'open',
     selectedNoteId: null,
     resolvingNoteId: null,
@@ -463,6 +489,8 @@
     pollTimer: null,
     scrubbing: false,
     busy: false,
+    confirmDeleteArmed: false,
+    confirmDeleteTimer: null,
     voiceRecording: false,
     voiceRecorder: null,
     voiceStream: null,
@@ -473,15 +501,17 @@
     voiceDrafts: [],
   };
 
-  function showToast(message, isError) {
+  function showToast(message, tone) {
     if (!els.toast) return;
     els.toast.textContent = message;
-    els.toast.classList.toggle('is-error', Boolean(isError));
+    els.toast.classList.remove('is-error', 'is-success');
+    if (tone === true || tone === 'error') els.toast.classList.add('is-error');
+    if (tone === 'success') els.toast.classList.add('is-success');
     els.toast.hidden = false;
     if (state.toastTimer) clearTimeout(state.toastTimer);
     state.toastTimer = setTimeout(() => {
       els.toast.hidden = true;
-    }, isError ? 4200 : 2800);
+    }, (tone === true || tone === 'error') ? 4200 : 3000);
   }
 
   function showError(message) {
@@ -498,6 +528,17 @@
     if (!els.loadingBanner) return;
     if (label && els.loadingText) els.loadingText.textContent = label;
     els.loadingBanner.hidden = !isLoading;
+  }
+
+  function formatMb(mbVal, bytesVal) {
+    const mb = isFiniteNum(mbVal)
+      ? Number(mbVal)
+      : (isFiniteNum(bytesVal) ? Number(bytesVal) / (1024 * 1024) : 0);
+    if (mb >= 1024) return (mb / 1024).toFixed(2) + ' GB';
+    if (mb >= 100) return Math.round(mb) + ' MB';
+    if (mb >= 1) return mb.toFixed(1) + ' MB';
+    if (mb > 0) return mb.toFixed(2) + ' MB';
+    return '0 MB';
   }
 
   function apiBase() {
@@ -563,29 +604,51 @@
   function updateTimelineLinkUrls() {
     const url = '/?project=' + encodeURIComponent(state.pid) + '&work=' + encodeURIComponent(state.wid);
     if (els.openTimelineBtn) els.openTimelineBtn.href = url;
-    if (els.footerTimelineBtn) els.footerTimelineBtn.href = url;
     if (els.emptyOpenTimelineBtn) els.emptyOpenTimelineBtn.href = url;
   }
 
   function updateDownloadLinks() {
     const exp = getActiveExport();
-    const buttons = [els.downloadMp4Btn, els.footerDownloadBtn];
-    for (const btn of buttons) {
-      if (!btn) continue;
-      if (exp && exp.url) {
-        btn.href = exp.url;
-        const safeTitle = (state.workTitle || state.wid || 'sadeq-video').replace(/[^\w\u0600-\u06FF-]+/g, '-').slice(0, 60);
-        btn.setAttribute('download', safeTitle + '-' + exp.version + '.mp4');
-        btn.setAttribute('aria-disabled', 'false');
-      } else {
-        btn.href = '#';
-        btn.removeAttribute('download');
-        btn.setAttribute('aria-disabled', 'true');
-      }
+    if (!els.downloadMp4Btn) return;
+    if (exp && exp.url) {
+      els.downloadMp4Btn.href = exp.url;
+      const safeTitle = (state.workTitle || state.wid || 'sadeq-video').replace(/[^\w\u0600-\u06FF-]+/g, '-').slice(0, 60);
+      els.downloadMp4Btn.setAttribute('download', safeTitle + '-' + exp.version + '.mp4');
+      els.downloadMp4Btn.setAttribute('aria-disabled', 'false');
+    } else {
+      els.downloadMp4Btn.href = '#';
+      els.downloadMp4Btn.removeAttribute('download');
+      els.downloadMp4Btn.setAttribute('aria-disabled', 'true');
     }
   }
 
-  function renderHeader() {
+  function setMuteIcon(muted) {
+    if (!els.muteBtn) return;
+    els.muteBtn.textContent = '';
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', 'ico');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.8');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+
+    const poly = document.createElementNS(SVG_NS, 'polygon');
+    poly.setAttribute('points', '11 5 6 9 2 9 2 15 6 15 11 19 11 5');
+    svg.appendChild(poly);
+
+    const lines = muted ? ['m22 9-6 6', 'm16 9 6 6'] : ['M15.54 8.46a5 5 0 0 1 0 7.07'];
+    lines.forEach((d) => {
+      const p = document.createElementNS(SVG_NS, 'path');
+      p.setAttribute('d', d);
+      svg.appendChild(p);
+    });
+    els.muteBtn.appendChild(svg);
+  }
+
+  function renderHeaderAndDecisionStrip() {
     document.title = (state.workTitle ? state.workTitle + ' · ' : '') + 'مراجعة الفيديو • Sadeq Studio';
     if (els.workTitle) els.workTitle.textContent = state.workTitle || state.wid || 'مراجعة الفيديو';
     if (els.projectBadge) {
@@ -597,34 +660,138 @@
       els.stylePackBadge.hidden = !state.stylePack;
     }
 
-    const approved = Boolean(state.review && state.review.approved);
+    const decision = state.decision || (state.review && state.review.decision) || (state.review && state.review.approved ? 'approved' : null);
+    const isApproved = decision === 'approved' || Boolean(state.review && state.review.approved);
+    const isRejected = decision === 'rejected';
+    const isArchived = Boolean(state.isArchived || (state.driveArchive && state.driveArchive.archived));
+    const localCleaned = Boolean(state.driveArchive && state.driveArchive.local_cleaned);
+
     if (els.approvalBadge) {
-      els.approvalBadge.dataset.approved = approved ? 'true' : 'false';
-      els.approvalBadge.textContent = approved
-        ? ('✓ معتمد' + (state.review.approved_export ? ' · ' + state.review.approved_export : ''))
-        : 'قيد المراجعة';
+      els.approvalBadge.dataset.approved = isApproved ? 'true' : 'false';
+      els.approvalBadge.dataset.decision = isApproved ? 'approved' : (isRejected ? 'rejected' : 'pending');
+      if (isApproved) {
+        els.approvalBadge.textContent = '✓ موافق عليه' + (isArchived ? ' · مؤرشف' : '');
+      } else if (isRejected) {
+        els.approvalBadge.textContent = '✕ مرفوض';
+      } else {
+        els.approvalBadge.textContent = state.workflowStatusAr || 'بانتظار المراجعة';
+      }
     }
-    if (els.workflowStatusSelect) {
-      const wf = (state.review && state.review.workflow_status)
-        || (approved ? 'ready' : (state.exports.length ? 'needs_review' : 'in_progress'));
-      els.workflowStatusSelect.value = wf;
-      els.workflowStatusSelect.dataset.status = wf;
-    }
+
     if (els.openSourceChatBtn) {
       const sc = state.review && state.review.source_chat;
       if (sc && sc.url) {
         els.openSourceChatBtn.href = sc.url;
         els.openSourceChatBtn.hidden = false;
-        if (els.openSourceChatLabel) els.openSourceChatLabel.textContent = sc.label || 'فتح المحادثة';
+        if (els.openSourceChatLabel) els.openSourceChatLabel.textContent = sc.label || 'المحادثة';
       } else {
         els.openSourceChatBtn.hidden = true;
       }
     }
+
     if (els.approveBtn) {
-      els.approveBtn.setAttribute('aria-pressed', approved ? 'true' : 'false');
+      els.approveBtn.setAttribute('aria-pressed', isApproved ? 'true' : 'false');
     }
     if (els.approveBtnLabel) {
-      els.approveBtnLabel.textContent = approved ? 'العمل معتمد (إلغاء)' : 'اعتماد العمل (Approve)';
+      els.approveBtnLabel.textContent = isApproved ? 'تمت الموافقة' : 'موافقة';
+    }
+
+    if (els.rejectBtn) {
+      els.rejectBtn.setAttribute('aria-pressed', isRejected ? 'true' : 'false');
+    }
+    if (els.rejectBtnLabel) {
+      els.rejectBtnLabel.textContent = isRejected ? 'مرفوض' : 'رفض';
+    }
+
+    // Drive Target Pill & Local Size Pill
+    if (els.driveTargetPill && els.driveTargetText) {
+      els.driveTargetPill.classList.remove('is-hub', 'is-archived');
+      if (isArchived) {
+        const archLbl = (state.driveArchive && (state.driveArchive.short_label || state.driveArchive.folder_label))
+          || (state.driveTarget && (state.driveTarget.short_label || state.driveTarget.label))
+          || 'Google Drive';
+        els.driveTargetPill.classList.add('is-archived');
+        els.driveTargetText.textContent = 'مؤرشف ✓ · ' + archLbl;
+        els.driveTargetPill.title = (state.driveArchive && state.driveArchive.relative_path) || archLbl;
+      } else if (state.driveTarget) {
+        if (state.driveTarget.is_existing_hub) els.driveTargetPill.classList.add('is-hub');
+        const destLbl = state.driveTarget.short_label || state.driveTarget.label || 'Sadeq Studio';
+        els.driveTargetText.textContent = 'Drive: ' + destLbl;
+        els.driveTargetPill.title = 'وجهة الأرشفة: ' + (state.driveTarget.relative_path || destLbl);
+      } else {
+        els.driveTargetText.textContent = 'Drive: Sadeq Studio';
+      }
+    }
+
+    if (els.studioStorageText && state.studioStorage) {
+      const sb = Number(state.studioStorage.studio_data_bytes);
+      const sLabel = Number.isFinite(sb) && sb >= 0
+        ? formatMb(sb / (1024 * 1024), sb)
+        : (isFiniteNum(state.studioStorage.studio_data_gb) ? Number(state.studioStorage.studio_data_gb).toFixed(2) + ' GB' : '—');
+      els.studioStorageText.textContent = 'مساحة Studio: ' + sLabel;
+      if (els.studioStorageBadge) {
+        const expGb = Number(state.studioStorage.exports_gb || 0);
+        const cacheMb = Number(state.studioStorage.cache_and_assets_mb || 0);
+        els.studioStorageBadge.title = 'إجمالي مساحة Sadeq Studio: ' + sLabel + ' · التصديرات: ' + expGb.toFixed(2) + ' GB · الكاش والمكتبات: ' + cacheMb.toFixed(1) + ' MB · اضغط لفتح مكتبة التنظيف';
+      }
+    }
+
+    if (els.headerFileSizeBadge && els.headerFileSizeText) {
+      const activeExp = getActiveExport();
+      const activeExpBytes = activeExp && isFiniteNum(activeExp.size_bytes) ? Number(activeExp.size_bytes) : 0;
+      const activeExpMb = activeExp && isFiniteNum(activeExp.size_mb) ? Number(activeExp.size_mb) : 0;
+      const expCleaned = Boolean(activeExp && activeExp.local_cleaned && !activeExp.local_exists);
+      els.headerFileSizeBadge.classList.remove('is-cleaned');
+      if ((expCleaned || (localCleaned && Number(state.exportsSizeBytes || 0) === 0)) && activeExpBytes === 0) {
+        els.headerFileSizeBadge.classList.add('is-cleaned');
+        els.headerFileSizeText.textContent = 'حجم الملف: منظّف محلياً ✓';
+        els.headerFileSizeBadge.title = 'النسخة المحلية منظّفة ومحفوظة بأمان على Google Drive';
+      } else if (activeExpBytes > 0 || activeExpMb > 0) {
+        const szStr = formatMb(activeExpMb, activeExpBytes);
+        els.headerFileSizeText.textContent = 'حجم الملف: ' + szStr;
+        els.headerFileSizeBadge.title = 'حجم ملف النسخة المعروضة (' + (activeExp ? activeExp.version : '') + '): ' + szStr;
+      } else if (state.latestExportSizeBytes > 0 || state.exportsSizeBytes > 0 || state.localSizeBytes > 0) {
+        const fb = state.latestExportSizeBytes > 0 ? state.latestExportSizeBytes : (state.exportsSizeBytes > 0 ? state.exportsSizeBytes : state.localSizeBytes);
+        const szStr = formatMb(fb / (1024 * 1024), fb);
+        els.headerFileSizeText.textContent = 'حجم الملف: ' + szStr;
+        els.headerFileSizeBadge.title = 'حجم ملفات الفيديو المحلية: ' + szStr;
+      } else {
+        els.headerFileSizeText.textContent = 'حجم الملف: بدون تصدير';
+        els.headerFileSizeBadge.title = 'لم يُصدَّر ملف MP4 لهذا الفيديو بعد';
+      }
+    }
+
+    if (els.localSizePill) {
+      els.localSizePill.classList.remove('is-cleaned');
+      if (localCleaned && Number(state.exportsSizeBytes || 0) === 0) {
+        els.localSizePill.hidden = false;
+        els.localSizePill.dir = 'rtl';
+        els.localSizePill.classList.add('is-cleaned');
+        els.localSizePill.textContent = '✓ تم تنظيف المحلي';
+      } else if (state.exportsSizeBytes > 0 || state.localSizeBytes > 0) {
+        els.localSizePill.hidden = false;
+        els.localSizePill.dir = 'ltr';
+        const mb = state.exportsSizeBytes > 0 ? state.exportsSizeMb : state.localSizeMb;
+        const b = state.exportsSizeBytes > 0 ? state.exportsSizeBytes : state.localSizeBytes;
+        els.localSizePill.textContent = formatMb(mb, b);
+        els.localSizePill.title = 'إجمالي حجم التصدير المحلي لهذا العمل';
+      } else {
+        els.localSizePill.hidden = true;
+      }
+    }
+
+    if (els.archiveDriveBtn && els.archiveDriveLabel) {
+      const hasExport = state.exports.length > 0 || state.localMp4Exists;
+      els.archiveDriveBtn.classList.toggle('is-archived', isArchived && localCleaned);
+      if (isArchived && localCleaned) {
+        els.archiveDriveBtn.disabled = true;
+        els.archiveDriveLabel.textContent = 'مؤرشف وتم تنظيف الذاكرة ✓';
+      } else {
+        els.archiveDriveBtn.disabled = !hasExport;
+        els.archiveDriveLabel.textContent = isArchived
+          ? 'تنظيف النسخة المحلية'
+          : 'أرشفة للدرايف وتنظيف الذاكرة';
+      }
     }
 
     const notes = Array.isArray(state.review && state.review.notes) ? state.review.notes : [];
@@ -689,6 +856,7 @@
       if (active) {
         const parts = [active.version];
         if (active.renderer) parts.push(active.renderer);
+        if (active.size_mb > 0) parts.push(formatMb(active.size_mb, active.size_bytes));
         if (active.created_at) parts.push(formatExportDate(active.created_at));
         els.exportMetaLabel.textContent = parts.join(' · ');
       } else {
@@ -799,6 +967,7 @@
     if (!version || version === state.activeVersion) return;
     const savedT = state.currentTime;
     state.activeVersion = version;
+    renderHeaderAndDecisionStrip();
     renderVersionBar();
     updateDownloadLinks();
     if (!state.compareMode) {
@@ -1126,7 +1295,6 @@
     const rect = els.pinOverlay.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
 
-    // Pause video on frame click so the user pins the exact visible frame
     if (els.reviewVideo && !els.reviewVideo.paused) {
       pauseAll();
     }
@@ -1162,7 +1330,7 @@
       const empty = document.createElement('div');
       empty.className = 'notes-empty';
       empty.textContent = state.filter === 'open'
-        ? 'ماكو ملاحظات مفتوحة. اضغط على أي لحظة بالفيديو واكتب تعديلك، أو اعتمد العمل فوق ✓'
+        ? 'ماكو ملاحظات مفتوحة. اضغط على أي لحظة بالفيديو واكتب تعديلك، أو اضغط موافقة فوق ✓'
         : state.filter === 'resolved'
           ? 'ماكو ملاحظات منجزة بعد.'
           : 'بعد ما ضفت أي ملاحظات على هالفيديو.';
@@ -1179,7 +1347,6 @@
         (note.id === state.selectedNoteId ? ' is-selected' : '');
       card.setAttribute('role', 'listitem');
       card.dataset.noteId = note.id;
-      card.style.setProperty('--note-accent', cat.color);
 
       const head = document.createElement('div');
       head.className = 'note-card-head';
@@ -1342,6 +1509,23 @@
     if (data.review) state.review = data.review;
     if (data.agent_brief) state.agentBrief = data.agent_brief;
 
+    if (data.decision !== undefined) state.decision = data.decision;
+    else if (data.review && data.review.decision !== undefined) state.decision = data.review.decision;
+    if (data.workflow_status !== undefined) state.workflowStatus = data.workflow_status;
+    if (data.workflow_status_ar !== undefined) state.workflowStatusAr = data.workflow_status_ar;
+    if (data.local_size_bytes !== undefined) state.localSizeBytes = Number(data.local_size_bytes) || 0;
+    if (data.local_size_mb !== undefined) state.localSizeMb = Number(data.local_size_mb) || 0;
+    if (data.exports_size_bytes !== undefined) state.exportsSizeBytes = Number(data.exports_size_bytes) || 0;
+    if (data.exports_size_mb !== undefined) state.exportsSizeMb = Number(data.exports_size_mb) || 0;
+    if (data.latest_export_size_bytes !== undefined) state.latestExportSizeBytes = Number(data.latest_export_size_bytes) || 0;
+    if (data.latest_export_size_mb !== undefined) state.latestExportSizeMb = Number(data.latest_export_size_mb) || 0;
+    if (data.studio_storage && typeof data.studio_storage === 'object') state.studioStorage = data.studio_storage;
+    if (data.local_mp4_exists !== undefined) state.localMp4Exists = Boolean(data.local_mp4_exists);
+    if (data.drive_target !== undefined) state.driveTarget = data.drive_target;
+    if (data.drive_archive !== undefined) state.driveArchive = data.drive_archive;
+    if (data.is_archived !== undefined) state.isArchived = Boolean(data.is_archived);
+    else if (state.driveArchive && state.driveArchive.archived) state.isArchived = true;
+
     const newLatest = state.latestExport ? state.latestExport.version : null;
     if (!state.activeVersion || !getExportByVersion(state.activeVersion)) {
       state.activeVersion = newLatest;
@@ -1351,10 +1535,10 @@
         state.compareBeforeVersion = prevLatest || state.exports[state.exports.length - 2].version;
         state.compareAfterVersion = newLatest;
       }
-      showToast('✨ وصلت نسخة تصدير جديدة (' + newLatest + ')! تگدر تقارنها مع النسخة السابقة.');
+      showToast('✨ وصلت نسخة تصدير جديدة (' + newLatest + ')! تگدر تقارنها مع النسخة السابقة.', 'success');
     }
 
-    renderHeader();
+    renderHeaderAndDecisionStrip();
     renderVersionBar();
     renderPlayerStage();
     renderRailTracks();
@@ -1433,7 +1617,7 @@
       } else {
         await loadReviewSession({ silent: true });
       }
-      showToast('تم حفظ الملاحظة عند ' + formatTimecode(payload.t) + ' ✓');
+      showToast('تم حفظ الملاحظة عند ' + formatTimecode(payload.t) + ' ✓', 'success');
     } catch (err) {
       showToast(err.message || 'تعذّر حفظ الملاحظة', true);
     } finally {
@@ -1467,7 +1651,7 @@
       } else {
         await loadReviewSession({ silent: true });
       }
-      showToast('تم تعليم الملاحظة كمنجزة ✓');
+      showToast('تم تعليم الملاحظة كمنجزة ✓', 'success');
     } catch (err) {
       showToast(err.message || 'تعذّر تحديث حالة الملاحظة', true);
     }
@@ -1507,22 +1691,110 @@
     }
   }
 
-  async function toggleApproval() {
-    const currentlyApproved = Boolean(state.review && state.review.approved);
+  async function submitDecision(action) {
     const activeExp = getActiveExport();
+    const curDecision = state.decision || (state.review && state.review.decision) || (state.review && state.review.approved ? 'approved' : null);
+    let nextDecision = action;
+    if (action === 'approve' && curDecision === 'approved') nextDecision = 'clear';
+    if (action === 'reject' && curDecision === 'rejected') nextDecision = 'clear';
+
     try {
-      const res = await apiPost(apiBase() + '/approve', {
-        approved: !currentlyApproved,
-        export_version: activeExp ? activeExp.version : null,
-      });
-      if (res && res.review && res.agent_brief) {
+      let res;
+      try {
+        res = await apiPost(apiBase() + '/decision', {
+          decision: nextDecision,
+          export_version: activeExp ? activeExp.version : null,
+        });
+      } catch (decErr) {
+        if (action === 'approve') {
+          res = await apiPost(apiBase() + '/approve', {
+            approved: nextDecision === 'approve',
+            export_version: activeExp ? activeExp.version : null,
+          });
+        } else {
+          throw decErr;
+        }
+      }
+      if (res && (res.review || res.agent_brief)) {
         applyPayload(res);
       } else {
         await loadReviewSession({ silent: true });
       }
-      showToast(!currentlyApproved ? '✓ تم اعتماد العمل محلياً بنجاح!' : 'تم إلغاء الاعتماد — العمل رجع للمراجعة');
+      if (nextDecision === 'approve') {
+        showToast('✓ تمت الموافقة على العمل بنجاح!', 'success');
+      } else if (nextDecision === 'reject') {
+        showToast('تم رفض النسخة — تگدر تضيف ملاحظاتك للإيجنت');
+      } else {
+        showToast('رجع العمل إلى حالة «بانتظار المراجعة»');
+      }
     } catch (err) {
-      showToast(err.message || 'تعذّر تحديث حالة الاعتماد', true);
+      showToast(err.message || 'تعذّر تحديث قرار المراجعة', true);
+    }
+  }
+
+  async function handleArchiveDriveAndClean() {
+    if (!els.archiveDriveBtn) return;
+    const activeExp = getActiveExport();
+    els.archiveDriveBtn.disabled = true;
+    if (els.archiveDriveLabel) els.archiveDriveLabel.textContent = 'جاري الأرشفة والتحقق…';
+    try {
+      const res = await apiPost('/api/drive/archive', {
+        project_id: state.pid,
+        work_id: state.wid,
+        export_version: activeExp ? activeExp.version : undefined,
+        clean_local: true,
+      });
+      const dest = (res.drive_target && (res.drive_target.short_label || res.drive_target.label)) || 'Google Drive';
+      const freedMb = Number(res.freed_mb || 0);
+      if (freedMb > 0) {
+        showToast('✓ تمت الأرشفة إلى ' + dest + ' وتنظيف ' + formatMb(freedMb, res.freed_bytes) + ' من جهازك', 'success');
+      } else {
+        showToast('✓ تم التحقق والأرشفة إلى ' + dest, 'success');
+      }
+      await loadReviewSession({ silent: true });
+    } catch (err) {
+      showToast('تعذرت الأرشفة إلى الدرايف: ' + (err.message || err), true);
+      renderHeaderAndDecisionStrip();
+    }
+  }
+
+  function disarmFastDelete() {
+    clearTimeout(state.confirmDeleteTimer);
+    state.confirmDeleteArmed = false;
+    if (els.fastDeleteBtn) els.fastDeleteBtn.classList.remove('is-confirming');
+    if (els.fastDeleteLabel) els.fastDeleteLabel.textContent = 'حذف سريع';
+  }
+
+  async function handleFastDeleteWork() {
+    if (!els.fastDeleteBtn) return;
+    if (!state.confirmDeleteArmed) {
+      state.confirmDeleteArmed = true;
+      els.fastDeleteBtn.classList.add('is-confirming');
+      if (els.fastDeleteLabel) els.fastDeleteLabel.textContent = 'تأكيد الحذف؟';
+      state.confirmDeleteTimer = setTimeout(disarmFastDelete, 4200);
+      return;
+    }
+
+    clearTimeout(state.confirmDeleteTimer);
+    state.confirmDeleteArmed = false;
+    els.fastDeleteBtn.disabled = true;
+    if (els.fastDeleteLabel) els.fastDeleteLabel.textContent = 'جاري الحذف…';
+
+    try {
+      const res = await apiPost('/api/work/delete', {
+        project_id: state.pid,
+        work_id: state.wid,
+        confirm: true,
+      });
+      const freedLabel = formatMb(res.freed_mb, res.freed_bytes);
+      showToast('تم حذف الفيديو وتوفير ' + freedLabel + ' — جاري العودة لمكتبة الفيديوهات…', 'success');
+      setTimeout(() => {
+        window.location.href = '/hub';
+      }, 850);
+    } catch (err) {
+      showToast('تعذر حذف الفيديو: ' + (err.message || err), true);
+      els.fastDeleteBtn.disabled = false;
+      disarmFastDelete();
     }
   }
 
@@ -1545,7 +1817,7 @@
         document.execCommand('copy');
         ta.remove();
       }
-      showToast('تم نسخ ملاحظات الإيجنت! الصقها بالمحادثة حتى ينفّذ التعديلات ✦');
+      showToast('تم نسخ ملاحظات الإيجنت! الصقها بالمحادثة حتى ينفّذ التعديلات ✦', 'success');
     } catch (_) {
       showToast('تعذّر النسخ التلقائي — افتح معاينة البرومبت وانسخه يدوياً', true);
     }
@@ -1636,7 +1908,6 @@
     document.addEventListener('keydown', (e) => {
       if (e.isComposing) return;
 
-      // Quick submit from note textarea with Cmd/Ctrl + Enter
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && document.activeElement === els.noteText) {
         e.preventDefault();
         if (els.noteForm) els.noteForm.requestSubmit();
@@ -1644,9 +1915,8 @@
       }
 
       if (e.key === 'Escape') {
-        if (state.draftPin) {
-          setDraftPin(null, null);
-        }
+        if (state.draftPin) setDraftPin(null, null);
+        if (state.confirmDeleteArmed) disarmFastDelete();
         return;
       }
 
@@ -1675,16 +1945,17 @@
 
   function bindEvents() {
     if (els.copyPromptBtn) els.copyPromptBtn.addEventListener('click', copyAgentPrompt);
-    if (els.footerCopyPromptBtn) els.footerCopyPromptBtn.addEventListener('click', copyAgentPrompt);
-    if (els.copyPromptInlineBtn) {
-      els.copyPromptInlineBtn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        copyAgentPrompt();
-      });
-    }
-    if (els.approveBtn) els.approveBtn.addEventListener('click', toggleApproval);
+    if (els.approveBtn) els.approveBtn.addEventListener('click', () => submitDecision('approve'));
+    if (els.rejectBtn) els.rejectBtn.addEventListener('click', () => submitDecision('reject'));
+    if (els.archiveDriveBtn) els.archiveDriveBtn.addEventListener('click', handleArchiveDriveAndClean);
+    if (els.fastDeleteBtn) els.fastDeleteBtn.addEventListener('click', handleFastDeleteWork);
     if (els.retryLoadBtn) els.retryLoadBtn.addEventListener('click', () => loadReviewSession());
+
+    document.addEventListener('click', (e) => {
+      if (state.confirmDeleteArmed && !e.target.closest('#fastDeleteBtn')) {
+        disarmFastDelete();
+      }
+    });
 
     if (els.versionSelect) {
       els.versionSelect.addEventListener('change', () => selectVersion(els.versionSelect.value));
@@ -1748,7 +2019,7 @@
         if (els.reviewVideo) els.reviewVideo.muted = muted;
         if (els.compareAfterVideo) els.compareAfterVideo.muted = muted;
         els.muteBtn.setAttribute('aria-pressed', muted ? 'true' : 'false');
-        els.muteBtn.textContent = muted ? '🔇' : '🔊';
+        setMuteIcon(muted);
       });
     }
 
@@ -1778,21 +2049,6 @@
         }
       });
     });
-
-    if (els.workflowStatusSelect) {
-      els.workflowStatusSelect.addEventListener('change', async () => {
-        const nextStatus = els.workflowStatusSelect.value;
-        try {
-          const data = await apiPost(apiBase() + '/status', { workflow_status: nextStatus });
-          if (data.review) state.review = data.review;
-          if (data.agent_brief) state.agentBrief = data.agent_brief;
-          renderHeader();
-          showToast('تم تحديث حالة الفيديو');
-        } catch (err) {
-          showToast(err.message || 'تعذر تحديث الحالة', true);
-        }
-      });
-    }
 
     if (els.queueSendBtn) {
       els.queueSendBtn.addEventListener('click', handleQueueSendToAgent);
@@ -1900,10 +2156,17 @@
     });
   }
 
+  function setVoiceHint(text) {
+    if (!els.voiceReviewHint) return;
+    els.voiceReviewHint.textContent = text || '';
+    els.voiceReviewHint.hidden = !text;
+  }
+
   function clearVoiceDrafts() {
     state.voiceDrafts = [];
     if (els.voiceDraftList) els.voiceDraftList.textContent = '';
     if (els.voiceDraftWrap) els.voiceDraftWrap.hidden = true;
+    setVoiceHint('');
   }
 
   function renderVoiceDrafts() {
@@ -2002,8 +2265,8 @@
       recordVoiceTimelineEvent(primaryVideo());
 
       if (els.voiceRecordBtn) els.voiceRecordBtn.setAttribute('aria-pressed', 'true');
-      if (els.voiceRecordLabel) els.voiceRecordLabel.textContent = '⏹ إيقاف وتفريغ الملاحظات (Whisper محلي)';
-      if (els.voiceReviewHint) els.voiceReviewHint.textContent = 'المايك شغّال · شغّل الفيديو أو أوگفه على أي فريم واحچي تعديلاتك.';
+      if (els.voiceRecordLabel) els.voiceRecordLabel.textContent = 'إيقاف وتفريغ';
+      setVoiceHint('المايك شغّال · شغّل الفيديو أو أوگفه على أي فريم واحچي تعديلاتك.');
       if (els.voiceRecTimer) {
         els.voiceRecTimer.hidden = false;
         els.voiceRecTimer.textContent = '00:00';
@@ -2028,15 +2291,16 @@
           state.voiceStream = null;
         }
         if (els.voiceRecordBtn) els.voiceRecordBtn.setAttribute('aria-pressed', 'false');
-        if (els.voiceRecordLabel) els.voiceRecordLabel.textContent = '🎙️ سجّل ملاحظاتك بالصوت';
+        if (els.voiceRecordLabel) els.voiceRecordLabel.textContent = 'سجّل بالصوت';
         if (els.voiceRecTimer) els.voiceRecTimer.hidden = true;
 
         const blob = new Blob(state.voiceChunks, { type: rec.mimeType || 'audio/webm' });
         if (blob.size < 200) {
+          setVoiceHint('');
           showToast('التسجيل قصير جداً أو فارغ', true);
           return;
         }
-        if (els.voiceReviewHint) els.voiceReviewHint.textContent = 'جاري تفريغ صوتك محلياً عبر Whisper وتحديد ثواني كل ملاحظة…';
+        setVoiceHint('جاري تفريغ صوتك محلياً عبر Whisper وتحديد ثواني كل ملاحظة…');
         try {
           const dataUrl = await blobToBase64(blob);
           const exp = getActiveExport();
@@ -2051,14 +2315,14 @@
           state.voiceDrafts = Array.isArray(res.draft_notes) ? res.draft_notes : [];
           renderVoiceDrafts();
           if (state.voiceDrafts.length) {
-            if (els.voiceReviewHint) els.voiceReviewHint.textContent = 'تم التفريغ محلياً — راجع الثواني واضغط «اعتماد وإرسال للـ Agent».';
-            showToast('تم تفريغ ' + state.voiceDrafts.length + ' ملاحظة صوتية بالثواني');
+            setVoiceHint('تم التفريغ محلياً — راجع الثواني واضغط «اعتماد وإرسال».');
+            showToast('تم تفريغ ' + state.voiceDrafts.length + ' ملاحظة صوتية بالثواني', 'success');
           } else {
-            if (els.voiceReviewHint) els.voiceReviewHint.textContent = 'ما تم التقاط كلام واضح بالتسجيل — جرّب مرة ثانية.';
+            setVoiceHint('ما تم التقاط كلام واضح بالتسجيل — جرّب مرة ثانية.');
             showToast('ما تم التقاط كلام واضح بالتسجيل', true);
           }
         } catch (err) {
-          if (els.voiceReviewHint) els.voiceReviewHint.textContent = 'اضغط تسجيل واحچي وأنت تشاهد أو توگف الفيديو.';
+          setVoiceHint('');
           showToast(err.message || 'تعذّر التفريغ الصوتي المحلي', true);
         }
       };
@@ -2087,7 +2351,7 @@
       }
       clearVoiceDrafts();
       await handleQueueSendToAgent();
-      renderHeader();
+      renderHeaderAndDecisionStrip();
       renderRailPins();
       renderNotesList();
       renderPromptPreview();
@@ -2101,13 +2365,13 @@
       const data = await apiPost(apiBase() + '/queue-send', {});
       if (data.review) state.review = data.review;
       if (data.agent_brief) state.agentBrief = data.agent_brief;
-      renderHeader();
+      renderHeaderAndDecisionStrip();
       renderPromptPreview();
       const promptText = (state.agentBrief && state.agentBrief.prompt_ar) || '';
       if (promptText && navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(promptText).catch(() => {});
       }
-      showToast('✦ تم وضع الملاحظات بطابور الإيجنت ونسخ البرومبت الجاهز');
+      showToast('✦ تم وضع الملاحظات بطابور الإيجنت ونسخ البرومبت الجاهز', 'success');
     } catch (err) {
       showToast(err.message || 'تعذّر إرسال الملاحظات', true);
     }

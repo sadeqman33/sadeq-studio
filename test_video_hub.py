@@ -262,7 +262,7 @@ class VideoHubHttpAndMcpTests(unittest.TestCase):
         mcp = mcp_server.SadeqStudioMCPServer(base_url=self.base_url, data_dir=server.DATA)
         list_resp = mcp.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
         tool_names = [t["name"] for t in list_resp["result"]["tools"]]
-        self.assertEqual(len(tool_names), 26)
+        self.assertEqual(len(tool_names), 28)
         self.assertIn("list_all_videos", tool_names)
         self.assertIn("set_work_status", tool_names)
 

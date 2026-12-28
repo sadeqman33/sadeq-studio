@@ -36,6 +36,11 @@ try:
 except ImportError:
     np = None  # type: ignore
 
+try:
+    import librosa as _librosa  # type: ignore
+except ImportError:
+    _librosa = None  # type: ignore
+
 
 SAMPLE_RATE = 16000
 HOP_SAMPLES = 320  # 20 ms hop -> 50 Hz analysis grid
@@ -43,6 +48,9 @@ WIN_SAMPLES = 800  # 50 ms window for low/mid spectral resolution
 HALF_WIN = WIN_SAMPLES // 2  # 400 samples
 FRAME_RATE = SAMPLE_RATE / HOP_SAMPLES  # 50.0 Hz
 HOP_SEC = HOP_SAMPLES / SAMPLE_RATE  # 0.020 s
+LIBROSA_HOP_SAMPLES = 160  # 10 ms hop -> 100 Hz high-precision librosa grid
+LIBROSA_FRAME_RATE = SAMPLE_RATE / LIBROSA_HOP_SAMPLES  # 100.0 Hz
+LIBROSA_HOP_SEC = LIBROSA_HOP_SAMPLES / SAMPLE_RATE  # 0.010 s
 
 # Contiguous frequency bands covering 0..8000 Hz with zero blind spots.
 BAND_EDGES_HZ = (
@@ -88,6 +96,11 @@ def is_available() -> bool:
         return True
     except RuntimeError:
         return False
+
+
+def has_librosa() -> bool:
+    """Return True if optional high-precision librosa beat/onset tracker is importable."""
+    return (_librosa is not None) and (np is not None)
 
 
 def _probe_duration(media_path: Path) -> float:
@@ -276,6 +289,7 @@ def _extract_features_numpy(
         'crest': crest_arr.tolist(),
         'band_energy': band_e.tolist(),
         'centroid_hz': centroid_arr.tolist(),
+        'samples_f32': samples.astype(np.float32, copy=False),
     }
 
 
@@ -615,6 +629,177 @@ def _estimate_tempo_and_beats(
             beat_times.append(t_val)
 
     return bpm, bpm_confidence, beat_times, strong_onsets
+
+
+def _estimate_tempo_and_beats_librosa(
+    samples_f32: Any,
+    duration_sec: float,
+) -> tuple[float | None, float, list[float], list[float], list[float]]:
+    """High-precision Mel-flux beat & onset tracker powered by optional `librosa`.
+
+    Operates strictly on in-memory decoded PCM (`samples_f32`, 16 kHz mono) so source
+    media stays strictly read-only with zero extra FFmpeg passes. Includes octave-error
+    verification across `[65, 165]` BPM and rhythmic periodicity confidence scoring.
+    """
+    assert _librosa is not None and np is not None
+    if duration_sec < 1.0 or int(samples_f32.shape[0]) < SAMPLE_RATE:
+        return None, 0.0, [], [], []
+
+    hop = LIBROSA_HOP_SAMPLES
+    fps_o = LIBROSA_FRAME_RATE  # 100.0 Hz
+    hop_sec = LIBROSA_HOP_SEC  # 0.010 s
+
+    oenv = _librosa.onset.onset_strength(y=samples_f32, sr=SAMPLE_RATE, hop_length=hop)
+    oenv = np.asarray(oenv, dtype=np.float64)
+    n = int(oenv.shape[0])
+    if n < 80:
+        return None, 0.0, [], [], []
+
+    # Guard pure steady tones / silence (ignore first 2 edge frames)
+    body = oenv[2:]
+    mean_o = float(np.mean(body))
+    std_o = float(np.std(body))
+    if std_o < 0.05 or float(np.max(body)) < 0.20:
+        return None, 0.0, [], [], []
+
+    # High-precision onset detection with backtracking to true transient attack
+    onset_frames = _librosa.onset.onset_detect(
+        onset_envelope=oenv,
+        sr=SAMPLE_RATE,
+        hop_length=hop,
+        backtrack=True,
+    )
+    all_onset_times: list[float] = []
+    for fr in np.asarray(onset_frames).reshape(-1):
+        t_val = round(min(max(float(fr) * hop_sec, 0.0), duration_sec), 3)
+        if not all_onset_times or (t_val - all_onset_times[-1]) >= 0.04:
+            all_onset_times.append(t_val)
+
+    # Statistically strong onsets (min 140 ms separation) for clean cut-sync fallback
+    onset_thresh = mean_o + 1.45 * std_o
+    strong_onsets: list[float] = []
+    min_sep = max(1, int(round(0.140 * fps_o)))
+    last_pk = -min_sep
+    for i in range(1, n - 1):
+        v = float(oenv[i])
+        if v >= onset_thresh and v >= float(oenv[i - 1]) and v >= float(oenv[i + 1]):
+            if i - last_pk >= min_sep:
+                strong_onsets.append(round(min(max(i * hop_sec, 0.0), duration_sec), 3))
+                last_pk = i
+            elif strong_onsets and v > float(oenv[last_pk]):
+                strong_onsets[-1] = round(min(max(i * hop_sec, 0.0), duration_sec), 3)
+                last_pk = i
+
+    # Fast FFT normalized autocorrelation on lightly smoothed onset envelope for octave & confidence check
+    kernel = np.array([0.25, 0.50, 0.25], dtype=np.float64)
+    oenv_s = np.convolve(oenv, kernel, mode='same')
+    min_lag = int(round((60.0 * fps_o) / 166.7))  # 36 frames
+    max_lag = int(round((60.0 * fps_o) / 64.5))   # 93 frames
+    max_eval_lag = min(n - 12, max_lag * 2 + 4)
+    if max_eval_lag <= min_lag + 2:
+        return None, 0.0, [], strong_onsets, all_onset_times
+
+    ac = np.zeros(max_eval_lag + 1, dtype=np.float64)
+    for lag in range(1, max_eval_lag + 1):
+        ov = n - lag
+        if ov < 24:
+            break
+        a_seg = oenv_s[:ov]
+        b_seg = oenv_s[lag:]
+        denom = math.sqrt(float(np.dot(a_seg, a_seg) + 1e-12) * float(np.dot(b_seg, b_seg) + 1e-12))
+        taper = min(1.0, ov / max(1.0, 0.45 * n))
+        ac[lag] = max(0.0, (float(np.dot(a_seg, b_seg)) / denom) * taper)
+
+    # Primary librosa dynamic-programming beat tracker
+    tempo_raw, beats_raw = _librosa.beat.beat_track(
+        onset_envelope=oenv,
+        sr=SAMPLE_RATE,
+        hop_length=hop,
+        units='time',
+        trim=False,
+    )
+    tempo_arr = np.asarray(tempo_raw, dtype=np.float64).reshape(-1)
+    tempo = float(tempo_arr[0]) if tempo_arr.size > 0 and math.isfinite(float(tempo_arr[0])) else 0.0
+    if tempo <= 0.0:
+        return None, 0.0, [], strong_onsets, all_onset_times
+
+    # Fold tempo cleanly into [65, 165] BPM and verify against half/double octave traps
+    octave_changed = False
+    while tempo < 65.0 and tempo * 2.0 <= 165.0:
+        tempo *= 2.0
+        octave_changed = True
+    while tempo > 165.0 and tempo * 0.5 >= 65.0:
+        tempo *= 0.5
+        octave_changed = True
+
+    est_lag = int(round((60.0 * fps_o) / max(tempo, 1.0)))
+    est_lag = min(max(est_lag, min_lag), min(max_lag, max_eval_lag - 1))
+
+    # Check if double-time mistakenly picked twice true tempo (every other beat weak, 2x lag stronger)
+    dbl_lag = est_lag * 2
+    if tempo > 130.0 and min_lag <= dbl_lag <= min(max_lag, max_eval_lag - 1):
+        if float(ac[dbl_lag]) > 1.20 * float(ac[est_lag]):
+            tempo *= 0.5
+            est_lag = dbl_lag
+            octave_changed = True
+
+    # Check if half-time mistakenly picked half true tempo
+    half_lag = int(round(est_lag / 2.0))
+    if tempo < 85.0 and min_lag <= half_lag <= min(max_lag, max_eval_lag - 1):
+        if float(ac[half_lag]) >= 0.85 * float(ac[est_lag]):
+            tempo *= 2.0
+            est_lag = half_lag
+            octave_changed = True
+
+    if octave_changed:
+        tempo_raw2, beats_raw = _librosa.beat.beat_track(
+            onset_envelope=oenv,
+            sr=SAMPLE_RATE,
+            hop_length=hop,
+            start_bpm=tempo,
+            tightness=180.0,
+            units='time',
+            trim=False,
+        )
+        t2_arr = np.asarray(tempo_raw2, dtype=np.float64).reshape(-1)
+        if t2_arr.size > 0 and math.isfinite(float(t2_arr[0])) and 64.5 <= float(t2_arr[0]) <= 166.7:
+            tempo = float(t2_arr[0])
+
+    # Local sub-frame parabolic refinement on autocorrelation around librosa's tempo lag
+    search_lo = max(min_lag, est_lag - 2)
+    search_hi = min(min(max_lag, max_eval_lag - 1), est_lag + 2)
+    best_lag = max(range(search_lo, search_hi + 1), key=lambda l: float(ac[l]))
+    refined_lag = float(best_lag)
+    if 1 < best_lag < max_eval_lag:
+        y_m, y_0, y_p = float(ac[best_lag - 1]), float(ac[best_lag]), float(ac[best_lag + 1])
+        denom_p = y_m - 2.0 * y_0 + y_p
+        if abs(denom_p) > 1e-9 and y_0 >= y_m and y_0 >= y_p:
+            delta = 0.5 * (y_m - y_p) / denom_p
+            refined_lag = best_lag + min(max(delta, -0.5), 0.5)
+    refined_bpm = (60.0 * fps_o) / refined_lag
+    # Prefer parabolic-refined BPM when consistent with librosa's tracked tempo (eliminates hop quantization)
+    if abs(refined_bpm - tempo) <= max(3.5, tempo * 0.04):
+        bpm = round(min(max(refined_bpm, 65.0), 165.0), 1)
+    else:
+        bpm = round(min(max(tempo, 65.0), 165.0), 1)
+
+    valid_max_lag = min(max_lag, max_eval_lag - 1)
+    in_range_ac = sorted(float(ac[l]) for l in range(min_lag, valid_max_lag + 1))
+    med_ac = _percentile(in_range_ac, 0.50)
+    peak_ac = float(ac[best_lag])
+    contrast = max(0.0, (peak_ac - med_ac) / max(1.0 - med_ac, 1e-6))
+    bpm_confidence = round(min(max(0.62 * peak_ac + 0.38 * contrast, 0.0), 1.0), 3)
+
+    if bpm_confidence < 0.14:
+        return bpm, bpm_confidence, [], strong_onsets, all_onset_times
+
+    beat_times: list[float] = []
+    for bt in np.asarray(beats_raw, dtype=np.float64).reshape(-1):
+        t_val = round(min(max(float(bt), 0.0), duration_sec), 3)
+        if not beat_times or (t_val - beat_times[-1]) >= 0.18:
+            beat_times.append(t_val)
+
+    return bpm, bpm_confidence, beat_times, strong_onsets, all_onset_times
 
 
 def _detect_bass_drops(
@@ -1143,10 +1328,13 @@ def analyze_audio(
     *,
     max_duration_sec: float | None = 180.0,
     force_stdlib: bool = False,
+    force_native_beats: bool = False,
 ) -> dict[str, Any]:
     """Analyze local audio/video file for loudness, music bed, BPM/beats, beat-sync & SFX cues.
 
-    Source media is strictly read-only (decoded via FFmpeg stdout pipe; zero temp files written).
+    Uses optional high-precision `librosa` beat/onset tracking automatically when importable
+    (reporting `beat_engine='librosa'`), falling back cleanly to the native NumPy/stdlib
+    spectral-flux tracker (`beat_engine='native_flux'`). Source media is strictly read-only.
     """
     del data_dir  # Reserved for caller signature symmetry; zero disk writes needed.
     t0 = time.monotonic()
@@ -1156,6 +1344,7 @@ def analyze_audio(
 
     ffmpeg = _find_binary('ffmpeg', 'SADEQ_FFMPEG')
     use_numpy = (np is not None) and (not force_stdlib)
+    use_librosa = has_librosa() and use_numpy and (not force_native_beats)
 
     if use_numpy:
         has_audio, feats = _extract_features_numpy(src, ffmpeg, max_duration_sec)
@@ -1169,6 +1358,7 @@ def analyze_audio(
             'available': True,
             'has_audio': False,
             'backend': 'numpy' if use_numpy else 'stdlib',
+            'beat_engine': 'librosa' if use_librosa else 'native_flux',
             'duration_sec': dur,
             'elapsed_sec': round(time.monotonic() - t0, 3),
             'integrated_lufs': None,
@@ -1180,6 +1370,7 @@ def analyze_audio(
             'bpm': None,
             'bpm_confidence': 0.0,
             'beat_times': [],
+            'onset_times': [],
             'beat_sync_ratio': 0.0,
             'cut_sync_mode': 'speech_clause_synced',
             'cuts_analyzed': cuts_n,
@@ -1224,7 +1415,23 @@ def analyze_audio(
     rms_db = [_amp_to_db(v) for v in rms]
 
     odf = _compute_onset_envelope(band_energy)
-    bpm, bpm_confidence, beat_times, strong_onsets = _estimate_tempo_and_beats(odf, duration_sec)
+    beat_engine = 'native_flux'
+    onset_times: list[float] = []
+    if use_librosa and feats.get('samples_f32') is not None:
+        try:
+            bpm, bpm_confidence, beat_times, strong_onsets, onset_times = _estimate_tempo_and_beats_librosa(
+                feats['samples_f32'],
+                duration_sec,
+            )
+            beat_engine = 'librosa'
+        except Exception:
+            bpm, bpm_confidence, beat_times, strong_onsets = _estimate_tempo_and_beats(odf, duration_sec)
+            onset_times = list(strong_onsets)
+            beat_engine = 'native_flux'
+    else:
+        bpm, bpm_confidence, beat_times, strong_onsets = _estimate_tempo_and_beats(odf, duration_sec)
+        onset_times = list(strong_onsets)
+        beat_engine = 'native_flux'
     bass_drops = _detect_bass_drops(band_energy, duration_sec)
     has_music_bed, music_profile, env_summary = _classify_music_profile(rms_db, band_energy, bpm_confidence)
     beat_sync_ratio, cut_sync_mode, cuts_analyzed, cuts_synced = _compute_cut_sync(
@@ -1270,6 +1477,7 @@ def analyze_audio(
         'available': True,
         'has_audio': True,
         'backend': feats['backend'],
+        'beat_engine': beat_engine,
         'duration_sec': duration_sec,
         'elapsed_sec': round(time.monotonic() - t0, 3),
         'integrated_lufs': loudness['integrated_lufs'],
@@ -1281,6 +1489,7 @@ def analyze_audio(
         'bpm': bpm,
         'bpm_confidence': bpm_confidence,
         'beat_times': beat_times,
+        'onset_times': onset_times,
         'beat_sync_ratio': beat_sync_ratio,
         'cut_sync_mode': cut_sync_mode,
         'cuts_analyzed': cuts_analyzed,
@@ -1305,13 +1514,19 @@ def _main(argv: list[str] | None = None) -> int:
         help='Optional comma-separated cut timestamps in seconds (e.g. 1.0,2.5,4.0)',
     )
     parser.add_argument('--force-stdlib', action='store_true', help='Force pure-stdlib DSP path')
+    parser.add_argument('--force-native-beats', action='store_true', help='Force native_flux beat tracker even if librosa is available')
     args = parser.parse_args(argv)
 
     cuts: list[float] | None = None
     if args.cuts.strip():
         cuts = [float(x.strip()) for x in args.cuts.split(',') if x.strip()]
 
-    report = analyze_audio(args.media, cut_timestamps=cuts, force_stdlib=args.force_stdlib)
+    report = analyze_audio(
+        args.media,
+        cut_timestamps=cuts,
+        force_stdlib=args.force_stdlib,
+        force_native_beats=args.force_native_beats,
+    )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
 
