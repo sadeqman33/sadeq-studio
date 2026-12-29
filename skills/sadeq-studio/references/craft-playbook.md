@@ -275,6 +275,30 @@ Permanently replaces legacy `RVM` and manual OpenCV color/luma clothing filters 
    - **Stage 3 (`Border-Only 6-Level Pyramid Foreground Color Propagation`):** Propagate nearest pure interior foreground RGB (`F_pure`) and exterior background RGB (`B_pure`) onto semi-transparent edge pixels ONLY (`0.004 < alpha < 0.992`), unmixing foreground color cleanly without touching interior pixels — eliminating BOTH dark double-outlines on Warm Parchment AND bright halos on Midnight Black.
 3. **Mandatory Visual Verification:** Always inspect the 3-background diagnostic proof sheet (`Midnight Black | Warm Parchment | Chroma Emerald`) AND Before/After edge zooms (`render_ab_comparison_sheet`) at high resolution before compositing into final renders.
 
+---
+
+## 14. Raw-to-Sanctuary 9-Layer 60fps 3D Talking-Head Pipeline (`custom-royal-travertine-sanctuary`)
+
+Reusable deterministic pipeline triggered whenever raw talking-head footage (single-take or multi-cut, standing or seated on an ordinary office chair, flat Log or phone camera) is styled with **«ملاذ الترافرتين والزجاج السائل»** (`custom-royal-travertine-sanctuary`):
+
+1. **Cut Detection & Clean 60fps Shot Split:**
+   - Extract `48kHz` mono WAV + word-level Arabic timestamps (`words.json`), trim any framing/split-screen border chrome, and split along real camera-cut boundaries (`shotA`, `shotB`, ...) at `60fps` so multi-cut reels never poison temporal video-matting memory.
+2. **Per-Shot SOTA 60fps Matting & Subject Geometry Tracking:**
+   - Run `pro_matting_engine.py` v3.0 (`SAM 2.1 Video` + `MatAnyone` + `ViTMatte` + 6-Level Pyramid Border-Only Color Propagation) independently on every shot so Frame-0 self-correction rejects raw office chairs/stools at `0.00%` leak.
+   - Run a largest-component connected-components cleanup guard (`>= 15%` of main subject area) across all RGBA cutout PNGs to remove any isolated background islands without altering attached hair/garment edges.
+   - Extract per-shot smoothed `subject_track.json` (`head_top_y`, `head_cx`, `shoulder_y`, `hip_y`, `hip_cx`, `foot_bottom_y`, `body_w`) so the virtual camera dynamically auto-centers `head_cx` inside the architectural arch across all frames and locks the Three.js PBR pedestal stool (`buildLuxuryPedestalStool3D` from `studio_3d_kit.mjs`) `1:1` to `hip_y + 4` on seated shots.
+3. **Raw Log/Phone Contrast Recovery & Tactile Sanctuary Backdrop:**
+   - Composite over the saved sunlit Champagne-Travertine Venetian arch plate (`<SADEQ_DATA_DIR>/style-packs/assets/royal-travertine-sanctuary/sanctuary_arch_plate.jpg` or bespoke niche variant) blended with `StudioTextures.drawTexturedGround` (zero flat RGB fills).
+   - Crush raised flat/Log raw black-floors (`contrast(1.55..1.66) brightness(0.89..0.93) saturate(1.38..1.48)`) and add a tight `3.5px` warm brushed-gold rim wrap around the subject silhouette.
+4. **9-Layer `AEMotion v2.2.0` + `studio_3d_kit.mjs` Choreography:**
+   - **L1:** Textured Travertine & Smoked-Plum Sanctuary Arch (`StudioTextures`) -> **L2:** Behind-Head 24K Gold Display Arabic (`depth_behind_subject`) -> **L3:** Seated `buildLuxuryPedestalStool3D` -> **L4:** 60fps Live Talking Cutout -> **L5:** True optical backdrop-blurred Liquid-Glass cards (`drawLiquidGlassCard2D`, `blur(18px) saturate(135%)`) -> **L6:** Three.js PBR props (`buildPearlCamellia3D`, `buildGoldQuestionMark3D`, `buildFacetedDiamondStar3D`) & visual metaphors -> **L7:** `-90°` rotated whole-word cursive-intact vertical Arabic arches -> **L8:** Chest safe-zone Iraqi RTL kinetic typography (preserving `چ`/`گ` and `<bdi dir="ltr">`) -> **L9:** Persistent hairline HUD & 35mm optical grain.
+   - Drive every layer with `ae_motion_kit.js` v2.2.0 (`elementLifecycle`, `staggerLifecycle`, `handoffOverlap`, and the 5 intentional exit modes — zero abrupt cutoffs).
+5. **Broadcast Voice Purification & Vocal-Pocket Audio Master:**
+   - Purify raw dialogue through `voice_purifier.py` (`-16.0 LUFS`), audition & score `luxury_architectural_tour` music via `music_intelligence.py` with `-3.8..-4.2 dB` vocal-pocket carving, layer `100%` unique organic Foley cues (`audit_sfx_mix_plan`), and verify Earshot `p_real >= 0.85` at **`-14.0 LUFS / <= -1.0 dBTP`**.
+6. **2-Pass 16-Shot Preflight, `180°` `5x/14x` 60fps Shutter Render, `export_qa` & Studio Registration:**
+   - Visually inspect 16-shot preflight PNG (`render_shutter_3d.mjs --sheet-only`), polish layout/grade, render `1080×1920 @ 60fps` (`--shutter 180 --subframes 5 --transition-subframes 14`), verify `export_qa.py` (`PASS`, `0` warnings/failures), and register editable clips/layers + master export on Sadeq Studio.
+
+
 
 
 

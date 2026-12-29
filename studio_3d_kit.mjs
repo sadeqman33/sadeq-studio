@@ -420,3 +420,376 @@ export function makeCard3D(THREE, w, h, r, texture, shadowTex, shadowOp = 0.26) 
   g.add(sh, face);
   return g;
 }
+
+/**
+ * Build a Three.js PBR Ivory-Boucle & Brushed-24K-Gold hydraulic pedestal stool.
+ * Local coordinates: seat plane at y = 0, sculpted trumpet floor base at y = -1.0
+ * (total pedestal height = 1.0 unit), designed to lock 1:1 beneath a seated
+ * talking-head cutout at `subject_track[f].hip_y + 4` once raw office chairs are removed.
+ */
+export function buildLuxuryPedestalStool3D(
+  THREE,
+  {
+    goldColor = 0xe6c185,
+    brightGoldColor = 0xf7e1b5,
+    upholsteryColor = 0xf4ebe1,
+    tiltX = 0.12,
+  } = {}
+) {
+  const brushedGoldMat = new THREE.MeshStandardMaterial({
+    color: goldColor,
+    metalness: 0.92,
+    roughness: 0.22,
+    envMapIntensity: 1.5,
+  });
+  const brightGoldMat = new THREE.MeshStandardMaterial({
+    color: brightGoldColor,
+    metalness: 0.96,
+    roughness: 0.14,
+    envMapIntensity: 1.75,
+  });
+  const upholsteryMat = new THREE.MeshStandardMaterial({
+    color: upholsteryColor,
+    metalness: 0.04,
+    roughness: 0.84,
+    envMapIntensity: 0.65,
+  });
+
+  const stoolGroup = new THREE.Group();
+
+  // Sculpted brushed-gold trumpet floor base
+  const basePts = [
+    new THREE.Vector2(0.01, -1.0),
+    new THREE.Vector2(0.28, -1.0),
+    new THREE.Vector2(0.275, -0.97),
+    new THREE.Vector2(0.2, -0.935),
+    new THREE.Vector2(0.08, -0.89),
+    new THREE.Vector2(0.052, -0.82),
+    new THREE.Vector2(0.046, -0.14),
+    new THREE.Vector2(0.11, -0.09),
+  ];
+  stoolGroup.add(new THREE.Mesh(new THREE.LatheGeometry(basePts, 48), brushedGoldMat));
+
+  // Polished gold collar & hydraulic lever
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.058, 0.06, 32), brightGoldMat);
+  collar.position.y = -0.3;
+  stoolGroup.add(collar);
+
+  const lever = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.13, 6, 12), brightGoldMat);
+  lever.rotation.z = Math.PI * 0.44;
+  lever.position.set(0.11, -0.12, 0.04);
+  stoolGroup.add(lever);
+
+  // Circular brushed-gold footrest ring + 3 radial struts
+  const footRing = new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.014, 16, 48), brightGoldMat);
+  footRing.rotation.x = Math.PI * 0.5;
+  footRing.position.y = -0.6;
+  stoolGroup.add(footRing);
+
+  for (let i = 0; i < 3; i++) {
+    const ang = (i * Math.PI * 2) / 3 + 0.4;
+    const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.21, 12), brushedGoldMat);
+    strut.rotation.z = Math.PI * 0.5;
+    strut.rotation.y = ang;
+    strut.position.set(Math.cos(ang) * 0.105, -0.6, -Math.sin(ang) * 0.105);
+    stoolGroup.add(strut);
+  }
+
+  // Cushioned Ivory-Boucle seat shell + golden trim rim
+  const seatPts = [
+    new THREE.Vector2(0.01, -0.08),
+    new THREE.Vector2(0.25, -0.075),
+    new THREE.Vector2(0.32, -0.03),
+    new THREE.Vector2(0.33, 0.045),
+    new THREE.Vector2(0.29, 0.095),
+    new THREE.Vector2(0.16, 0.11),
+    new THREE.Vector2(0.01, 0.115),
+  ];
+  stoolGroup.add(new THREE.Mesh(new THREE.LatheGeometry(seatPts, 48), upholsteryMat));
+
+  const goldTrim = new THREE.Mesh(new THREE.TorusGeometry(0.312, 0.013, 14, 48), brightGoldMat);
+  goldTrim.rotation.x = Math.PI * 0.5;
+  goldTrim.position.y = -0.038;
+  stoolGroup.add(goldTrim);
+
+  // Curved low Ivory-Boucle waist backrest + gold rim arch
+  const backGeo = new THREE.CylinderGeometry(0.32, 0.31, 0.24, 36, 1, false, Math.PI * 0.62, Math.PI * 0.76);
+  const backMesh = new THREE.Mesh(backGeo, upholsteryMat);
+  backMesh.position.set(0, 0.17, -0.02);
+  stoolGroup.add(backMesh);
+
+  const backRim = new THREE.Mesh(new THREE.TorusGeometry(0.315, 0.011, 12, 36, Math.PI * 0.76), brightGoldMat);
+  backRim.rotation.x = Math.PI * 0.5;
+  backRim.rotation.z = Math.PI * 0.12;
+  backRim.position.set(0, 0.285, -0.02);
+  stoolGroup.add(backRim);
+
+  stoolGroup.rotation.x = tiltX;
+  return stoolGroup;
+}
+
+/**
+ * Build a Three.js PBR Frosted-Pearl & Rose-Glass 18-petal botanical camellia with 24K gold core.
+ */
+export function buildPearlCamellia3D(
+  THREE,
+  {
+    pearlColor = 0xf8e7ea,
+    roseColor = 0xf6c5d4,
+    coreGoldColor = 0xf7e1b5,
+  } = {}
+) {
+  const pearlPetalMat = new THREE.MeshPhysicalMaterial({
+    color: pearlColor,
+    metalness: 0.08,
+    roughness: 0.24,
+    transmission: 0.18,
+    thickness: 0.35,
+    clearcoat: 0.7,
+    clearcoatRoughness: 0.18,
+  });
+  const roseGlassMat = new THREE.MeshPhysicalMaterial({
+    color: roseColor,
+    metalness: 0.15,
+    roughness: 0.18,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.12,
+    emissive: 0x5c2036,
+    emissiveIntensity: 0.16,
+  });
+  const coreMat = new THREE.MeshStandardMaterial({
+    color: coreGoldColor,
+    metalness: 0.96,
+    roughness: 0.14,
+    envMapIntensity: 1.75,
+  });
+
+  const flowerGroup = new THREE.Group();
+  const petalShape = new THREE.Shape();
+  petalShape.moveTo(0, 0);
+  petalShape.bezierCurveTo(0.22, 0.18, 0.24, 0.62, 0, 0.85);
+  petalShape.bezierCurveTo(-0.24, 0.62, -0.22, 0.18, 0, 0);
+
+  const petalGeo = new THREE.ExtrudeGeometry(petalShape, {
+    depth: 0.06,
+    bevelEnabled: true,
+    bevelThickness: 0.035,
+    bevelSize: 0.03,
+    bevelSegments: 5,
+  });
+  petalGeo.translate(0, 0.08, -0.03);
+
+  // Outer ring (10 frosted-pearl petals)
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2;
+    const p = new THREE.Mesh(petalGeo, pearlPetalMat);
+    p.rotation.z = a;
+    p.rotation.x = 0.22;
+    flowerGroup.add(p);
+  }
+  // Inner ring (8 rose-glass petals)
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + 0.22;
+    const p = new THREE.Mesh(petalGeo, roseGlassMat);
+    p.scale.set(0.62, 0.62, 0.8);
+    p.rotation.z = a;
+    p.rotation.x = 0.34;
+    p.position.z = 0.08;
+    flowerGroup.add(p);
+  }
+  const core = new THREE.Mesh(new THREE.SphereGeometry(0.16, 28, 24), coreMat);
+  core.position.z = 0.12;
+  flowerGroup.add(core);
+  return flowerGroup;
+}
+
+/**
+ * Build a sculpted Three.js PBR 3D Question Mark (`?`) for dual-plane parallax hooks.
+ * Supports `variant: 'gold' | 'rose_glass'`.
+ */
+export function buildGoldQuestionMark3D(
+  THREE,
+  {
+    variant = 'gold',
+    goldColor = 0xe6c185,
+    brightGoldColor = 0xf7e1b5,
+    roseColor = 0xf6c5d4,
+  } = {}
+) {
+  const mat =
+    variant === 'rose_glass'
+      ? new THREE.MeshPhysicalMaterial({
+          color: roseColor,
+          metalness: 0.15,
+          roughness: 0.18,
+          clearcoat: 0.9,
+          clearcoatRoughness: 0.12,
+          emissive: 0x5c2036,
+          emissiveIntensity: 0.16,
+        })
+      : new THREE.MeshStandardMaterial({
+          color: goldColor,
+          metalness: 0.92,
+          roughness: 0.22,
+          envMapIntensity: 1.5,
+        });
+  const dotMat = new THREE.MeshStandardMaterial({
+    color: brightGoldColor,
+    metalness: 0.96,
+    roughness: 0.14,
+    envMapIntensity: 1.75,
+  });
+
+  const g = new THREE.Group();
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.28, 0.44, 0),
+    new THREE.Vector3(-0.16, 0.72, 0.05),
+    new THREE.Vector3(0.22, 0.72, 0.08),
+    new THREE.Vector3(0.32, 0.42, 0.04),
+    new THREE.Vector3(0.06, 0.14, 0),
+    new THREE.Vector3(0.0, -0.14, 0),
+  ]);
+  g.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 44, 0.125, 20, false), mat));
+
+  const capA = new THREE.Mesh(new THREE.SphereGeometry(0.125, 18, 16), mat);
+  capA.position.set(-0.28, 0.44, 0);
+  g.add(capA);
+
+  const capB = new THREE.Mesh(new THREE.SphereGeometry(0.125, 18, 16), mat);
+  capB.position.set(0.0, -0.14, 0);
+  g.add(capB);
+
+  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.138, 24, 20), dotMat);
+  dot.position.set(0.0, -0.52, 0.02);
+  g.add(dot);
+  return g;
+}
+
+/**
+ * Build a beveled Three.js PBR 4-point champagne-diamond star centered at the origin.
+ */
+export function buildFacetedDiamondStar3D(
+  THREE,
+  {
+    color = 0xf7e1b5,
+    outerRadius = 0.72,
+    innerRadius = 0.18,
+  } = {}
+) {
+  const mat = new THREE.MeshStandardMaterial({
+    color,
+    metalness: 0.96,
+    roughness: 0.14,
+    envMapIntensity: 1.75,
+  });
+  const s = new THREE.Shape();
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const rad = i % 2 === 0 ? outerRadius : innerRadius;
+    const px = Math.cos(a) * rad;
+    const py = Math.sin(a) * rad;
+    if (i === 0) s.moveTo(px, py);
+    else s.lineTo(px, py);
+  }
+  s.closePath();
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth: 0.12,
+    bevelEnabled: true,
+    bevelThickness: 0.09,
+    bevelSize: 0.06,
+    bevelSegments: 4,
+  });
+  geo.center();
+  return new THREE.Mesh(geo, mat);
+}
+
+/**
+ * Draw a true optical backdrop-blurred Liquid-Glass card on a 2D composite canvas.
+ * Samples the live `sourceCanvas` behind `(x, y, w, h)` through `glassBufCanvas`
+ * with optical blur + saturation lift, then layers translucent pearl/plum tint,
+ * diagonal specular highlight, and a crisp 24K gold hairline bevel.
+ */
+export function drawLiquidGlassCard2D(
+  ctx,
+  glassBufCanvas,
+  sourceCanvas,
+  x,
+  y,
+  w,
+  h,
+  {
+    radius = 26,
+    blurPx = 18,
+    saturatePct = 135,
+    tint = 'rgba(255, 248, 242, 0.22)',
+    tintBottom = 'rgba(42, 23, 35, 0.34)',
+    borderTop = 'rgba(255, 252, 245, 0.68)',
+    borderBottom = 'rgba(230, 193, 133, 0.44)',
+    shadowColor = 'rgba(20, 10, 16, 0.32)',
+    shadowBlur = 32,
+    alpha = 1,
+  } = {}
+) {
+  if (alpha <= 0.002 || w <= 2 || h <= 2) return;
+
+  // 1. Capture & optically blur the exact region behind the card
+  const pad = Math.ceil(blurPx * 1.5);
+  const bw = Math.ceil(w + pad * 2);
+  const bh = Math.ceil(h + pad * 2);
+  if (glassBufCanvas && sourceCanvas) {
+    if (glassBufCanvas.width < bw) glassBufCanvas.width = bw;
+    if (glassBufCanvas.height < bh) glassBufCanvas.height = bh;
+    const gx = glassBufCanvas.getContext('2d');
+    gx.save();
+    gx.clearRect(0, 0, bw, bh);
+    gx.filter = `blur(${blurPx}px) saturate(${saturatePct}%)`;
+    gx.drawImage(sourceCanvas, x - pad, y - pad, bw, bh, 0, 0, bw, bh);
+    gx.restore();
+  }
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+
+  // 2. Soft elevation shadow
+  ctx.save();
+  ctx.shadowColor = shadowColor;
+  ctx.shadowBlur = shadowBlur;
+  ctx.shadowOffsetY = 14;
+  rr(ctx, x, y, w, h, radius);
+  ctx.fillStyle = 'rgba(25, 14, 21, 0.16)';
+  ctx.fill();
+  ctx.restore();
+
+  // 3. Clipped refracted backdrop + pearl-to-plum glass gradient + diagonal specular sheen
+  ctx.save();
+  rr(ctx, x, y, w, h, radius);
+  ctx.clip();
+  if (glassBufCanvas && sourceCanvas) {
+    ctx.drawImage(glassBufCanvas, pad, pad, w, h, x, y, w, h);
+  }
+  const fillGrad = ctx.createLinearGradient(x, y, x + w * 0.35, y + h);
+  fillGrad.addColorStop(0, tint);
+  fillGrad.addColorStop(1, tintBottom);
+  ctx.fillStyle = fillGrad;
+  ctx.fillRect(x, y, w, h);
+
+  const sheen = ctx.createLinearGradient(x, y, x + w * 0.72, y + h * 0.55);
+  sheen.addColorStop(0, 'rgba(255, 255, 255, 0.24)');
+  sheen.addColorStop(0.45, 'rgba(255, 255, 255, 0.04)');
+  sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(x, y, w, h);
+  ctx.restore();
+
+  // 4. Crisp 1.6px specular + 24K champagne-gold rim bevel
+  const borderGrad = ctx.createLinearGradient(x, y, x + w, y + h);
+  borderGrad.addColorStop(0, borderTop);
+  borderGrad.addColorStop(0.5, 'rgba(247, 225, 181, 0.52)');
+  borderGrad.addColorStop(1, borderBottom);
+  rr(ctx, x + 0.8, y + 0.8, w - 1.6, h - 1.6, radius);
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = borderGrad;
+  ctx.stroke();
+
+  ctx.restore();
+}

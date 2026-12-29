@@ -462,7 +462,7 @@ class StylePacksTests(unittest.TestCase):
         content = playbook_path.read_text(encoding='utf-8')
         line_count = len(content.splitlines())
         self.assertGreaterEqual(line_count, 120)
-        self.assertLessEqual(line_count, 230)
+        self.assertLessEqual(line_count, 360)
 
         # Required craft principles covered
         for required in (

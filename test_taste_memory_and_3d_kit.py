@@ -60,7 +60,17 @@ class TasteMemoryAnd3DKitTests(unittest.TestCase):
         self.assertIn('render_shutter_3d.mjs', help_proc.stdout)
 
         src = kit.read_text(encoding='utf-8')
-        for fn in ('export function buildRealIPhone16Pro', 'export function makeCard3D', 'export function drawIOSStatusBar', 'export function drawIOSNotifBanner'):
+        for fn in (
+            'export function buildRealIPhone16Pro',
+            'export function makeCard3D',
+            'export function drawIOSStatusBar',
+            'export function drawIOSNotifBanner',
+            'export function buildLuxuryPedestalStool3D',
+            'export function buildPearlCamellia3D',
+            'export function buildGoldQuestionMark3D',
+            'export function buildFacetedDiamondStar3D',
+            'export function drawLiquidGlassCard2D',
+        ):
             self.assertIn(fn, src)
 
     def test_mcp_list_style_packs_auto_injects_sadeq_taste_rules(self) -> None:
