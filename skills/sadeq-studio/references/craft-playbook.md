@@ -298,6 +298,21 @@ Reusable deterministic pipeline triggered whenever raw talking-head footage (sin
 6. **2-Pass 16-Shot Preflight, `180°` `5x/14x` 60fps Shutter Render, `export_qa` & Studio Registration:**
    - Visually inspect 16-shot preflight PNG (`render_shutter_3d.mjs --sheet-only`), polish layout/grade, render `1080×1920 @ 60fps` (`--shutter 180 --subframes 5 --transition-subframes 14`), verify `export_qa.py` (`PASS`, `0` warnings/failures), and register editable clips/layers + master export on Sadeq Studio.
 
+---
+
+## 15. Single-Camera Editorial Bento, Graph-Grid & Head-Breakout PIP (`custom-editorial-bento-pip`)
+
+Boredom-breaking single-camera educational & strategy editing system (`~2.3s` average visual posture change, `-14.0 LUFS` tight vocal presence `LRA ~1.6 LU`) powered by `editorial_bento_kit.js`, `studio_textures.js`, and `style_interview.py`:
+
+1. **4-Question Quick Style Interview (`style_interview.py`):** Before editing a new brand/creator project, capture 4 structured inputs (`liked_references`, `hard_bans`, `brand_assets`, `framing_and_pacing`) and pin them into `STYLE.md` & `LEARNINGS.md` so edits extract rhythm & feel from references while strictly using the creator's own fonts, palette, music, and Foley.
+2. **3 Alternating Camera Postures (Every `~2.0–2.6s`):**
+   - **Posture A — Full Cutout Z-Depth:** Tactile surface (`Z=0`) -> shoulder card fan, `-18°` diagonal kinetic wallpaper, or extruded display type (`Z=1`) -> live talking cutout (`Z=2`) -> chest caption (`Z=3`).
+   - **Posture B — Head-Breakout Bottom Rounded PIP (`drawBreakoutBottomPip`):** Rounded bottom frame (`y = 58..100%`, `rx = 34px`, soft shadow) clipping the torso inside while the speaker's head crown breaks `40–68px` cleanly above the top border, freeing the upper `58%` as a dedicated infographic stage.
+   - **Posture C — Optical Rack-Focus Blur Bridge:** Brief `0.25s` `blur(24px)` over the real studio backdrop during Bento card arrivals.
+3. **Tactile Dot-Grid & Graph-Paper Grounds (`studio_textures.js`):** Alternate warm room footage (`#B07E5D`) with `drawEditorialDotSurface` (`#46583F` Forest-Sage + `28px` micro-dot matrix) and `drawGraphPaperSurface` (`#F9F2CB` Butter-Cream + `36px / 144px` engineering graph grid). Strictly replace circular `ctx.arc` head-halo wipes with `AEMotion.curtainWipeTransition` or `softWashCurtain`.
+4. **10 Reusable Bento & Editorial Macros (`editorial_bento_kit.js`):** `drawBreakoutBottomPip`, `drawShoulderCardFan`, `drawExtrudedEditorialWord` (whole-word 3D drop-extruded Arabic/Serif transitioning to a single calligraphic climax word in `Amiri` / `Aref Ruqaa`), `drawRadialTeamRing` (`16` nodes), `drawDiagonalKineticWallpaper` (`-18°`), `drawWatermarkStepFlipBadge`, `drawSimulatedChatCard` (clip-mask typing), `drawBentoBrandKit2x2` (`أب/Aa` | palette | waveform | `✓` list), `drawAvatarCursorChecklist` (gliding portrait-avatar pointer), and `drawThreeStageProcessEndCard` (`raw | graphics | finished`).
+
+
 
 
 

@@ -263,9 +263,119 @@
     }
   }
 
+  /**
+   * Paint a tactile Forest-Sage / Editorial Micro-Dot Matrix surface (NEVER flat RGB).
+   * Layers woven linen relief, drifting studio gobo light, 35mm grain, and a crisp
+   * deterministic `dotStep`-spaced micro-dot matrix (`#46583F` default).
+   */
+  function drawEditorialDotSurface(ctx, W, H, baseHex = '#46583F', t = 0, opts = {}) {
+    const {
+      dotStep = 28,
+      dotRadius = 1.35,
+      dotAlpha = 0.17,
+      dotColor = null,
+      parallaxX = 0,
+      parallaxY = 0,
+    } = opts;
+
+    drawTexturedGround(ctx, W, H, baseHex, t, {
+      kind: 'linen',
+      gridAlpha: 0,
+      ...opts,
+    });
+
+    const isDark = luminance(baseHex) < 0.42;
+    const fill = dotColor || (isDark
+      ? `rgba(249, 242, 203, ${dotAlpha.toFixed(3)})`
+      : `rgba(52, 68, 46, ${dotAlpha.toFixed(3)})`);
+
+    const step = Math.max(12, dotStep);
+    const ox = ((parallaxX * 0.35 - t * 2.5) % step + step) % step;
+    const oy = ((parallaxY * 0.35 - t * 1.2) % step + step) % step;
+
+    ctx.save();
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    for (let y = oy; y < H + step; y += step) {
+      for (let x = ox; x < W + step; x += step) {
+        ctx.moveTo(x + dotRadius, y);
+        ctx.arc(x, y, dotRadius, 0, Math.PI * 2);
+      }
+    }
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /**
+   * Paint a tactile Warm Butter-Cream Engineering Graph-Paper surface (`#F9F2CB` default).
+   * Layers warm vellum cotton-rag relief, soft studio window light, 35mm optical grain,
+   * and a dual-scale architectural drafting grid (`minorStep = 36px`, `majorEvery = 4` -> `144px`).
+   */
+  function drawGraphPaperSurface(ctx, W, H, baseHex = '#F9F2CB', t = 0, opts = {}) {
+    const {
+      minorStep = 36,
+      majorEvery = 4,
+      lineColor = 'rgba(70, 88, 63, 0.11)',
+      majorColor = 'rgba(70, 88, 63, 0.21)',
+      parallaxX = 0,
+      parallaxY = 0,
+    } = opts;
+
+    drawTexturedGround(ctx, W, H, baseHex, t, {
+      kind: 'plaster',
+      gridAlpha: 0,
+      ...opts,
+    });
+
+    const step = Math.max(14, minorStep);
+    const maj = Math.max(2, Math.round(majorEvery));
+    const majorStep = step * maj;
+    const ox = ((parallaxX * 0.25) % majorStep + majorStep) % majorStep;
+    const oy = ((parallaxY * 0.25) % majorStep + majorStep) % majorStep;
+
+    ctx.save();
+    // Minor engineering grid hairlines
+    ctx.strokeStyle = lineColor;
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    for (let x = (ox % step) - step; x < W + step; x += step) {
+      const px = Math.round(x) + 0.5;
+      ctx.moveTo(px, 0);
+      ctx.lineTo(px, H);
+    }
+    for (let y = (oy % step) - step; y < H + step; y += step) {
+      const py = Math.round(y) + 0.5;
+      ctx.moveTo(0, py);
+      ctx.lineTo(W, py);
+    }
+    ctx.stroke();
+
+    // Major architectural subdivision hairlines
+    ctx.strokeStyle = majorColor;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    for (let x = ox - majorStep; x < W + majorStep; x += majorStep) {
+      const px = Math.round(x) + 0.5;
+      ctx.moveTo(px, 0);
+      ctx.lineTo(px, H);
+    }
+    for (let y = oy - majorStep; y < H + majorStep; y += majorStep) {
+      const py = Math.round(y) + 0.5;
+      ctx.moveTo(0, py);
+      ctx.lineTo(W, py);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
   global.StudioTextures = {
     drawTexturedGround,
+    drawEditorialDotSurface,
+    drawGraphPaperSurface,
     luminance,
     parseHex,
   };
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = global.StudioTextures;
+  }
 })(typeof window !== 'undefined' ? window : globalThis);
