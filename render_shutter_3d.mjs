@@ -4,10 +4,13 @@
  *
  * Features:
  *   - Built-in ephemeral loopback HTTP server serving project files PLUS virtual mounts:
- *       /studio/ae_motion_kit.js   -> <repo>/ae_motion_kit.js
- *       /studio/studio_textures.js -> <repo>/studio_textures.js
- *       /studio/studio_3d_kit.mjs  -> <repo>/studio_3d_kit.mjs
- *       /studio/three/*            -> local Three.js r186 vendor directory
+ *       /studio/ae_motion_kit.js        -> <repo>/ae_motion_kit.js
+ *       /studio/studio_textures.js      -> <repo>/studio_textures.js
+ *       /studio/studio_tricks_kit.js    -> <repo>/studio_tricks_kit.js
+ *       /studio/editorial_bento_kit.js  -> <repo>/editorial_bento_kit.js
+ *       /studio/studio_3d_kit.mjs       -> <repo>/studio_3d_kit.mjs
+ *       /studio/infinite_spatial_kit.mjs -> <repo>/infinite_spatial_kit.mjs
+ *       /studio/three/*                 -> local Three.js r186 vendor directory
  *   - Apple Metal GPU hardware acceleration (`--use-gl=angle --use-angle=metal`).
  *   - True 180-degree optical shutter accumulation (`--shutter 180 --subframes 5 --transition-subframes 14`)
  *     with automatic adaptive 14x transition subframes whenever `window.__isTransitionWindow?.(t)` is true,
@@ -122,8 +125,12 @@ function startStaticServer(rootDir, threeDir) {
         full = path.join(__dirname, 'studio_textures.js');
       } else if (rel === 'studio/studio_tricks_kit.js') {
         full = path.join(__dirname, 'studio_tricks_kit.js');
+      } else if (rel === 'studio/editorial_bento_kit.js') {
+        full = path.join(__dirname, 'editorial_bento_kit.js');
       } else if (rel === 'studio/studio_3d_kit.mjs') {
         full = path.join(__dirname, 'studio_3d_kit.mjs');
+      } else if (rel === 'studio/infinite_spatial_kit.mjs') {
+        full = path.join(__dirname, 'infinite_spatial_kit.mjs');
       } else if (rel.startsWith('studio/three/') && resolvedThree) {
         const sub = rel.slice('studio/three/'.length);
         const cand = path.resolve(resolvedThree, sub);

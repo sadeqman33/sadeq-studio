@@ -312,6 +312,17 @@ Boredom-breaking single-camera educational & strategy editing system (`~2.3s` av
 3. **Tactile Dot-Grid & Graph-Paper Grounds (`studio_textures.js`):** Alternate warm room footage (`#B07E5D`) with `drawEditorialDotSurface` (`#46583F` Forest-Sage + `28px` micro-dot matrix) and `drawGraphPaperSurface` (`#F9F2CB` Butter-Cream + `36px / 144px` engineering graph grid). Strictly replace circular `ctx.arc` head-halo wipes with `AEMotion.curtainWipeTransition` or `softWashCurtain`.
 4. **10 Reusable Bento & Editorial Macros (`editorial_bento_kit.js`):** `drawBreakoutBottomPip`, `drawShoulderCardFan`, `drawExtrudedEditorialWord` (whole-word 3D drop-extruded Arabic/Serif transitioning to a single calligraphic climax word in `Amiri` / `Aref Ruqaa`), `drawRadialTeamRing` (`16` nodes), `drawDiagonalKineticWallpaper` (`-18°`), `drawWatermarkStepFlipBadge`, `drawSimulatedChatCard` (clip-mask typing), `drawBentoBrandKit2x2` (`أب/Aa` | palette | waveform | `✓` list), `drawAvatarCursorChecklist` (gliding portrait-avatar pointer), and `drawThreeStageProcessEndCard` (`raw | graphics | finished`).
 
+---
+
+## 16. 0-Cut Infinite Spatial 3D Artboard & Whip-Camera Motion (`custom-infinite-spatial-3d-canvas`)
+
+Single-camera `0-cut` spatial motion-graphics architecture (`1080×1920 @ 60fps`) powered by `/studio/infinite_spatial_kit.mjs`, `ae_motion_kit.js` v2.2, `studio_textures.js`, and `render_shutter_3d.mjs`:
+
+1. **Pixel-Locked 2D ↔ Three.js 3D Camera Rig:** Compute `BASE_CAM_Z = computePixelLockedCameraZ(1920, 120, 36)` so 1 Three.js world unit equals exactly `120px` at `z = 0`, keeping 3D PBR meshes locked pixel-for-pixel to 2D connected Arabic typography across `12,000px+` spatial artboards.
+2. **Whip-Camera Inertia & `14x` Shutter Windows:** Schedule stations via `buildSpatialCameraSchedule(stations, { whipDur: 0.38 })` using `aeHeroWhip` travel, `-5.5%` mid-whip optical zoom pullback, gentle continuous orbital drift (`frozen_frames == 0`), and `window.__isTransitionWindow = sched.isTransitionWindow` so `render_shutter_3d.mjs` engages `14x` optical shutter subframes cleanly during every whip.
+3. **Reusable PBR Metaphor Suite (`infinite_spatial_kit.mjs`):** `buildFourWingPrismEmblem3D` (2D-to-3D morph), `buildLiquidChromeCursor3D` + `drawAEMarqueeSelection2D`, `buildChessKnightAndPawn3D`, `buildArabicQuestionMark3D` (right-opening `؟`), `buildGlowingSquircleIcon3D`, `buildLiquidChromeZero3D`, `buildBezierKeyframeDiamond3D`, `buildShutterHourglass3D`, and `drawOrbitalRadarBackdrop2D` — paired with purified Arabic VO, `tech_3d_product_keynote` score, and unique organic Foley (`-14.0 LUFS / <= -1.0 dBTP`).
+
+
 
 
 
