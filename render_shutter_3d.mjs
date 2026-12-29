@@ -47,6 +47,8 @@ const MIME = {
   '.otf': 'font/otf',
   '.woff2': 'font/woff2',
   '.svg': 'image/svg+xml',
+  '.webm': 'video/webm',
+  '.mp4': 'video/mp4',
 };
 
 function findDefaultThreeDir() {
@@ -118,6 +120,8 @@ function startStaticServer(rootDir, threeDir) {
         full = path.join(__dirname, 'ae_motion_kit.js');
       } else if (rel === 'studio/studio_textures.js') {
         full = path.join(__dirname, 'studio_textures.js');
+      } else if (rel === 'studio/studio_tricks_kit.js') {
+        full = path.join(__dirname, 'studio_tricks_kit.js');
       } else if (rel === 'studio/studio_3d_kit.mjs') {
         full = path.join(__dirname, 'studio_3d_kit.mjs');
       } else if (rel.startsWith('studio/three/') && resolvedThree) {

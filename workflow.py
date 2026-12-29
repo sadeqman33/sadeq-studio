@@ -222,6 +222,19 @@ def main(argv=None):
     ts_cmd=sub.add_parser('train-smoothness',help='Run N-iteration Motion Smoothness Self-Trainer & save winning motion genome')
     ts_cmd.add_argument('--iterations',type=int,default=40)
     ts_cmd.add_argument('--no-save',action='store_true')
+    tt_cmd=sub.add_parser('train-trick',help='Evaluate a visual-trick replication attempt against reference across 4 forensic sensors')
+    tt_cmd.add_argument('--ref',required=True,help='Reference trick MP4 path')
+    tt_cmd.add_argument('--attempt',required=True,help='Attempt MP4 path')
+    tt_cmd.add_argument('--trick-id',required=True,help='Canonical trick slug (e.g. trick_02_head_popout_nle)')
+    tt_cmd.add_argument('--iteration',type=int,default=1)
+    tt_cmd.add_argument('--category',default='editorial_trick')
+    tt_cmd.add_argument('--head-popout',action='store_true')
+    tt_cmd.add_argument('--z-occlusion',action='store_true')
+    tt_cmd.add_argument('--out-dir',default=None)
+    tt_cmd.add_argument('--save-catalog',action='store_true')
+    tt_cmd.add_argument('--fn-name',default='')
+    tc_cmd=sub.add_parser('tricks-catalog',help='Show or render the permanent Learned Visual-Tricks Catalog')
+    tc_cmd.add_argument('--render-html',default=None,help='Optional HTML output path')
     ms_cmd=sub.add_parser('music-select',help='Classify, audition and select the #1 dialogue-safe film score')
     ms_cmd.add_argument('--brief',required=True)
     ms_cmd.add_argument('--duration',type=float,required=True)
@@ -558,6 +571,30 @@ def main(argv=None):
     elif args.action=='train-smoothness':
         import motion_smoothness_trainer as mst
         result=mst.run_smoothness_training(iterations=args.iterations,save_report=not bool(args.no_save))
+    elif args.action=='train-trick':
+        import visual_trick_trainer as vtt
+        spec={
+            'trick_id':args.trick_id,
+            'category':args.category,
+            'has_head_popout':bool(args.head_popout),
+            'has_z_occlusion':bool(args.z_occlusion),
+            'fn_name':args.fn_name or '',
+        }
+        result=vtt.evaluate_trick_attempt(
+            args.ref,
+            args.attempt,
+            trick_spec=spec,
+            iteration=args.iteration,
+            out_dir=args.out_dir,
+        )
+        if args.save_catalog:
+            vtt.save_learned_trick_to_catalog(result)
+    elif args.action=='tricks-catalog':
+        import visual_trick_trainer as vtt
+        result=vtt.load_learned_tricks_catalog()
+        if args.render_html:
+            html_path=vtt.render_learned_tricks_html(out_html=args.render_html)
+            result['html_path']=html_path
     elif args.action=='music-select':
         import music_intelligence as mi
         result=mi.audition_and_select_music(

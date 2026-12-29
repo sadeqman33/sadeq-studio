@@ -47,8 +47,10 @@ WATCHED_BACKEND_FILES: tuple[str, ...] = (
     'voice_purifier.py',
     'music_intelligence.py',
     'motion_smoothness_trainer.py',
+    'visual_trick_trainer.py',
     'ae_motion_kit.js',
     'studio_textures.js',
+    'studio_tricks_kit.js',
     'render_shutter_3d.mjs',
     'plugin.json',
 )
