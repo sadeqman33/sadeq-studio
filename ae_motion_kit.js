@@ -1,12 +1,17 @@
 /**
- * Sadeq Studio v0.27.0 — After Effects Graph-Editor Keyframe & Cubic-Bezier Motion Engine (v2.1).
+ * Sadeq Studio v0.28.0 — After Effects Graph-Editor Keyframe, Complete Lifecycle & Cubic-Bezier Motion Engine (v2.2).
  *
- * Strictly bans instant-start power-out ramps, jittery cosine springs, violent 5-copy ghosting
- * full-screen slams, uncovered dark side bars during transitions, 50/50 ghost face dissolves,
- * circular head-halo color pops, and 1-frame boolean `if (t < X)` text/background snaps.
+ * Strictly bans instant-start power-out ramps, jittery cosine springs, abrupt `if (t < tEnd)`
+ * element disappearances, stationary fade-outs, simultaneous single-frame group deletion,
+ * violent 5-copy ghosting full-screen slams, uncovered dark side bars during transitions,
+ * 50/50 ghost face dissolves, circular head-halo color pops, and 1-frame boolean text/background snaps.
  *
- * Includes 40-iteration Smoothness-Trained choreography helpers:
+ * Includes 40-iteration Smoothness-Trained choreography & Complete 3-Phase Lifecycle helpers:
  *   - `kf(t, keys)` supporting BOTH `{ t, v, ease }` objects AND `[t, v, ease]` tuples
+ *   - `elementLifecycle(t, tIn, tOut, opts)` enforcing Enter -> Living Hold -> [Anticipation] -> Intentional Exit
+ *     across 5 authored exit modes (`whip_off`, `mask_retract`, `recede_blur`, `contract_replace`, `occlude_hold`)
+ *   - `staggerLifecycle(t, index, count, tIn, tOut, opts)` for organic staggered entrances & cascading exits
+ *   - `handoffOverlap(tBeatEnd, opts)` for pro 80-110ms overlapping exit/entrance handoffs
  *   - `phrasePresence(t, tIn, tOut, opts)` for overlapping silky Arabic phrase entrances/exits
  *   - `colorCurtain(t, tSwitch, dur)` & `softWashCurtain(t, tSwitch, dur)` for full-width diagonal silk washes
  *   - `curtainWipeTransition(t, tStart, dur)` for 100% edge-to-edge overscanned RTL architectural wipes (ZERO side bars / ZERO ghost faces!)
@@ -68,6 +73,7 @@
     aeHeroWhip: makeBezier(0.85, 0.0, 0.15, 1.0),  // Dramatic 85%-85% Speed Graph spike
     aeEasy: makeBezier(0.45, 0.0, 0.55, 1.0),      // Symmetrical editorial glide
     aeWhipIn: makeBezier(0.68, 0.0, 0.84, 0.0),    // Accelerating smooth exit (v=0 -> fast out)
+    aeGentleExit: makeBezier(0.52, 0.0, 0.84, 0.16), // Smooth zero-velocity launch into graceful depth/soft exit
     aeCrashOut: makeBezier(0.84, 0.0, 0.96, 0.0),  // Heavy gravity drop / dive
     aeWhipOut: makeBezier(0.16, 1.0, 0.30, 1.0),   // Catching residual momentum after cut
     aeSoftLand: makeBezier(0.22, 1.0, 0.36, 1.0),  // Gentle organic deceleration
@@ -237,18 +243,235 @@
     };
   }
 
+  /**
+   * Universal 3-Phase Element Lifecycle (`Enter -> Living Hold -> [Anticipation] -> Intentional Exit`).
+   * BANS abrupt `if (t < tEnd)` 1-frame disappearances and dead-still fade-outs for cards, badges,
+   * 3D hardware, lower-thirds, split-lines, callouts, and imagery.
+   *
+   * Supported `exitMode` values (default `'whip_off'`):
+   *   - `'whip_off'`: Accelerates cleanly from v=0 (`aeWhipIn`) along exit vector + scale taper + optical blur
+   *   - `'mask_retract'`: Retracts behind clip mask (`clipProgress 1 -> 0` via `aeSilk`) + follow-through travel
+   *   - `'recede_blur'`: Smooth depth recession (`scale -> 0.91`, `blurPx -> 8.5`, `aeGentleExit`)
+   *   - `'contract_replace'`: Container contraction (`scale -> 0.92`, `clip -> 0.08`, `aeWhipIn`) for card swaps
+   *   - `'occlude_hold'`: Keeps element alive & drifting while an incoming `curtainWipeTransition` covers it
+   */
+  function elementLifecycle(t, tIn, tOut, opts) {
+    const o = opts || {};
+    const exitMode   = o.exitMode || 'whip_off';
+    const enterDur   = o.enterDur   !== undefined ? Math.max(0.05, o.enterDur)   : 0.36;
+    const exitDur    = o.exitDur    !== undefined ? Math.max(0.05, o.exitDur)    : 0.22;
+    const occludeDur = o.occludeDur !== undefined ? Math.max(0.05, o.occludeDur) : 0.38;
+    const enterX     = o.enterX     !== undefined ? o.enterX     : 0;
+    const enterY     = o.enterY     !== undefined ? o.enterY     : 32;
+    const scaleIn    = o.scaleIn    !== undefined ? o.scaleIn    : 0.94;
+    const blurIn     = o.blurIn     !== undefined ? o.blurIn     : 7.0;
+    const rotInDeg   = o.rotInDeg   !== undefined ? o.rotInDeg   : 0;
+    const driftX     = o.driftX     !== undefined ? o.driftX     : 0;
+    const driftY     = o.driftY     !== undefined ? o.driftY     : -4.0;
+    const scaleCreep = o.scaleCreep !== undefined ? o.scaleCreep : 0.006;
+    const anticipation = Boolean(o.anticipation);
+    const anticDur   = o.anticDur   !== undefined ? Math.max(0.02, o.anticDur) : 0.075;
+    const anticScale = o.anticScale !== undefined ? o.anticScale : -0.018;
+    const anticPull  = o.anticPull  !== undefined ? o.anticPull  : -0.16;
+    const exitX      = o.exitX      !== undefined ? o.exitX      : 0;
+    const exitY      = o.exitY      !== undefined
+      ? o.exitY
+      : (exitMode === 'mask_retract' ? -16 : (exitMode === 'recede_blur' ? -14 : -36));
+    const rotOutDeg  = o.rotOutDeg  !== undefined ? o.rotOutDeg  : 0;
+    const enterEase  = resolveEase(o.enterEase || 'aeSnappy');
+
+    const hasOut = (tOut !== null && tOut !== undefined && Number.isFinite(tOut));
+    const endLimit = !hasOut
+      ? Infinity
+      : (exitMode === 'occlude_hold' ? tOut + occludeDur : tOut + exitDur);
+
+    if (t < tIn - 1e-4) {
+      return {
+        visible: false,
+        phase: 'hidden',
+        alpha: 0,
+        dx: enterX,
+        dy: enterY,
+        scale: scaleIn,
+        rotRad: (rotInDeg * Math.PI) / 180,
+        blurPx: blurIn,
+        clipProgress: 0,
+        enterProgress: 0,
+        exitProgress: 0,
+      };
+    }
+
+    if (t > endLimit + 1e-4) {
+      const endScale = exitMode === 'recede_blur'
+        ? 0.91
+        : (exitMode === 'contract_replace' ? 0.92 : (exitMode === 'occlude_hold' ? 1.0 : 0.96));
+      return {
+        visible: false,
+        phase: 'hidden',
+        alpha: 0,
+        dx: exitX,
+        dy: exitY,
+        scale: endScale,
+        rotRad: (rotOutDeg * Math.PI) / 180,
+        blurPx: exitMode === 'recede_blur' ? 8.5 : (exitMode === 'occlude_hold' ? 0 : 5.5),
+        clipProgress: 0,
+        enterProgress: 1,
+        exitProgress: 1,
+      };
+    }
+
+    // Phase 1: Entrance + Continuous Living Drift (C1-smooth across Enter -> Hold)
+    const age = Math.max(0, t - tIn);
+    const uIn = clamp(age / enterDur, 0, 1);
+    const eIn = enterEase(uIn);
+    const creep = scaleCreep === 0 ? 0 : clamp(age * scaleCreep, -0.028, 0.028);
+
+    let alpha = eIn;
+    let dx = lerp(enterX, 0, eIn) + age * driftX;
+    let dy = lerp(enterY, 0, eIn) + age * driftY;
+    let scale = lerp(scaleIn, 1.0, eIn) + creep;
+    let rotDeg = lerp(rotInDeg, 0, eIn);
+    let blurPx = lerp(blurIn, 0, eIn);
+    let clipProgress = eIn;
+    let phase = uIn < 1 ? 'enter' : 'hold';
+    let exitProgress = 0;
+
+    // Optional Pre-Exit Anticipation (additive C1-continuous pull peaking smoothly at t = tOut)
+    if (anticipation && hasOut && exitMode !== 'occlude_hold') {
+      const anticStart = Math.max(tIn + enterDur, tOut - anticDur);
+      const effAnticDur = Math.max(0, tOut - anticStart);
+      if (effAnticDur > 0.005 && t > anticStart) {
+        const uAnt = clamp((t - anticStart) / effAnticDur, 0, 1);
+        const eAnt = EASE.aeEasy(uAnt);
+        dx += exitX * anticPull * eAnt;
+        dy += exitY * anticPull * eAnt;
+        scale += anticScale * eAnt;
+        if (t < tOut) {
+          phase = 'anticipation';
+        }
+      }
+    }
+
+    // Phase 3: Intentional Exit Choreography
+    if (hasOut && t >= tOut) {
+      phase = 'exit';
+      if (exitMode === 'occlude_hold') {
+        exitProgress = clamp((t - tOut) / occludeDur, 0, 1);
+      } else {
+        const uOut = clamp((t - tOut) / exitDur, 0, 1);
+        exitProgress = uOut;
+        if (exitMode === 'mask_retract') {
+          const eOut = EASE.aeSilk(uOut);
+          clipProgress *= (1.0 - eOut);
+          dx += lerp(0, exitX, eOut);
+          dy += lerp(0, exitY, eOut);
+          rotDeg += lerp(0, rotOutDeg, eOut);
+          const tailFade = uOut > 0.75 ? EASE.aeSilk(clamp((uOut - 0.75) / 0.25, 0, 1)) : 0;
+          alpha *= (1.0 - tailFade);
+        } else if (exitMode === 'recede_blur') {
+          const eOut = EASE.aeGentleExit(uOut);
+          scale *= lerp(1.0, 0.91, eOut);
+          blurPx += lerp(0, 8.5, eOut);
+          dx += lerp(0, exitX, eOut);
+          dy += lerp(0, exitY, eOut);
+          rotDeg += lerp(0, rotOutDeg, eOut);
+          alpha *= (1.0 - eOut);
+        } else if (exitMode === 'contract_replace') {
+          const eOut = EASE.aeWhipIn(uOut);
+          scale *= lerp(1.0, 0.92, eOut);
+          clipProgress *= lerp(1.0, 0.08, eOut);
+          dx += lerp(0, exitX, eOut);
+          dy += lerp(0, exitY, eOut);
+          rotDeg += lerp(0, rotOutDeg, eOut);
+          alpha *= (1.0 - eOut);
+        } else {
+          // Default `'whip_off'`: accelerating Easy-In departure along exit vector
+          const eOut = EASE.aeWhipIn(uOut);
+          dx += lerp(0, exitX, eOut);
+          dy += lerp(0, exitY, eOut);
+          scale *= lerp(1.0, 0.96, eOut);
+          blurPx += lerp(0, 5.5, eOut);
+          rotDeg += lerp(0, rotOutDeg, eOut);
+          alpha *= (1.0 - eOut);
+        }
+      }
+    }
+
+    alpha = clamp(alpha, 0, 1);
+    clipProgress = clamp(clipProgress, 0, 1);
+    const visible = (exitMode === 'occlude_hold')
+      ? (t >= tIn - 1e-4 && t <= endLimit + 1e-4 && alpha > 0.004)
+      : (alpha > 0.004 && clipProgress > 0.002);
+
+    return {
+      visible,
+      phase,
+      alpha,
+      dx,
+      dy,
+      scale,
+      rotRad: (rotDeg * Math.PI) / 180,
+      blurPx,
+      clipProgress,
+      enterProgress: uIn,
+      exitProgress,
+    };
+  }
+
+  /**
+   * Staggered group lifecycle for multi-part cards, checklists, stats, and 3D card grids.
+   * Ensures organic entrance stagger (`40-70ms`) AND cascading exit stagger (`35-60ms`)
+   * so child layers NEVER vanish simultaneously on the exact same millisecond.
+   */
+  function staggerLifecycle(t, index, count, tIn, tOut, opts) {
+    const o = opts || {};
+    const safeCount = Math.max(1, count | 0);
+    const safeIdx = clamp(index | 0, 0, safeCount - 1);
+    const staggerIn  = o.staggerIn  !== undefined ? Math.max(0, o.staggerIn)  : 0.055;
+    const staggerOut = o.staggerOut !== undefined ? Math.max(0, o.staggerOut) : 0.042;
+    const exitOrder  = o.exitOrder  || 'first_out'; // 'first_out' | 'reverse'
+
+    const denom = Math.max(1, safeCount - 1);
+    const childTIn = tIn + safeIdx * staggerIn * (1.0 - 0.06 * (safeIdx / denom));
+    let childTOut = tOut;
+    if (tOut !== null && tOut !== undefined && Number.isFinite(tOut)) {
+      const orderIdx = exitOrder === 'reverse' ? (safeCount - 1 - safeIdx) : safeIdx;
+      childTOut = tOut + orderIdx * staggerOut;
+    }
+    return elementLifecycle(t, childTIn, childTOut, o);
+  }
+
+  /**
+   * Pro motion handoff overlap calculator (`80-110ms` default `0.09s` overlap).
+   * Returns `{ exitStart, nextEnterStart, overlapSec }` so outgoing exits and incoming
+   * entrances cross cleanly in mid-air instead of leaving dead pauses or hard pop cuts.
+   */
+  function handoffOverlap(tBeatEnd, opts) {
+    const o = opts || {};
+    const overlapSec = o.overlapSec !== undefined ? Math.max(0, o.overlapSec) : 0.09;
+    const breathSec  = o.breathSec  !== undefined ? Math.max(0, o.breathSec)  : 0;
+    return {
+      exitStart: tBeatEnd - overlapSec,
+      nextEnterStart: tBeatEnd + breathSec,
+      overlapSec,
+    };
+  }
+
   global.AEMotion = {
     clamp,
     lerp,
     makeBezier,
     EASE,
     kf,
+    elementLifecycle,
+    staggerLifecycle,
+    handoffOverlap,
     phrasePresence,
     colorCurtain,
     softWashCurtain,
     curtainWipeTransition,
     depthZoomTransition,
     parallaxTransition,
-    version: '2.1.0',
+    version: '2.2.0',
   };
 })(typeof window !== 'undefined' ? window : globalThis);
