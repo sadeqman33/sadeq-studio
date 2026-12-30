@@ -63,7 +63,7 @@ ROOT = Path(__file__).resolve().parent
 DEFAULT_RUNTIME_JSON = Path.home() / '.config' / 'sadeq-studio' / 'runtime.json'
 SERVER_NAME = 'sadeq-studio'
 MCP_CONFIG_KEY = 'sadeq-studio-video'
-SERVER_VERSION = '1.6.0'
+SERVER_VERSION = '1.7.0'
 SUPPORTED_PROTOCOL_VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')
 DEFAULT_PROTOCOL_VERSION = '2024-11-05'
 DEFAULT_STUDIO_URL = 'http://127.0.0.1:8794'
@@ -1490,6 +1490,144 @@ TOOLS: list[dict[str, Any]] = [
             'additionalProperties': False,
         },
     },
+    {
+        'name': 'curate_style_pack',
+        'description': 'List all 52 Style Packs + 6 Visual Tricks with curation status or record Sadeq approval/rejection before codegen.',
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'style_id': {'type': 'string', 'description': 'Style pack ID when saving a decision; omit to list full catalog.'},
+                'decision': {'type': 'string', 'enum': ['approved_for_codegen', 'rejected', 'pending_review']},
+                'note': {'type': 'string'},
+                'refresh': {'type': 'boolean', 'default': False},
+            },
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'export_premiere_bundle',
+        'description': 'Export an open-tracks Adobe Premiere Pro & Sadeq Flow bundle (FCP7 sequence.xml, import_to_premiere.jsx, sadeq_flow_manifest.json, separated audio stems, optional ProRes 4444 alpha).',
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'project_id': {'type': 'string'},
+                'work_id': {'type': 'string'},
+                'render_prores_alpha': {'type': 'boolean', 'default': False},
+            },
+            'required': ['project_id'],
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'list_3d_glb_library',
+        'description': 'List the local categorized 360-degree PBR .glb 3D studio library or convert an RGBA cutout PNG into a rotatable 3D relief .glb.',
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'image_path': {'type': 'string', 'description': 'Optional RGBA PNG path to convert into a 3D relief .glb.'},
+                'name': {'type': 'string'},
+                'grid': {'type': 'integer', 'default': 64},
+                'thickness': {'type': 'number', 'default': 0.28},
+            },
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'track_planar_surface',
+        'description': 'Run 3D planar perspective homography tracking (Lucas-Kanade + RANSAC + CSS matrix3d) on real video and optionally composite an RGBA overlay.',
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'video_path': {'type': 'string'},
+                'quad': {'type': 'array', 'items': {'type': 'array', 'items': {'type': 'number'}}},
+                'anchor_frame': {'type': 'integer', 'default': 0},
+                'max_frames': {'type': 'integer'},
+                'smooth_window': {'type': 'integer', 'default': 5},
+                'overlay_rgba_path': {'type': 'string'},
+                'out_mp4': {'type': 'string'},
+                'opacity': {'type': 'number', 'default': 1.0},
+            },
+            'required': ['video_path'],
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'render_bezier_speedramp',
+        'description': 'Render a smooth C1 Cubic-Bezier Optical-Flow speed-ramp (DIS bidirectional slow-mo synthesis + velocity shutter blur) or evaluate a speed curve.',
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'video_path': {'type': 'string'},
+                'out_mp4': {'type': 'string'},
+                'keyframes': {'type': 'array', 'items': {'type': 'object'}},
+                'out_duration_sec': {'type': 'number'},
+                'out_fps': {'type': 'number', 'default': 60.0},
+            },
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'correct_iraqi_transcript',
+        'description': 'Apply 180-rule contextual Iraqi dialect ASR post-correction (preserving exact word timestamps and Iraqi چ/گ orthography) or direct Iraqi VO prosody.',
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'mode': {'type': 'string', 'enum': ['correct', 'prosody'], 'default': 'correct'},
+                'text': {'type': 'string'},
+                'transcript': {'type': 'object'},
+                'project_id': {'type': 'string'},
+                'project_terms': {'type': 'array', 'items': {'type': 'string'}},
+                'persona': {'type': 'string', 'default': 'confident_modern_iraqi'},
+                'pace': {'type': 'string', 'default': 'balanced'},
+            },
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'generate_abc_hooks',
+        'description': 'Generate 3 distinct Iraqi first-3-second Hook Variants (A contrarian, B proof-first, C Iraqi pain question) + 9:16/4:5/1:1 safe-zone layouts.',
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'topic_ar': {'type': 'string'},
+                'style_pack': {'type': 'string', 'default': 'custom-infinite-spatial-3d-canvas'},
+                'offer_or_cta': {'type': 'string', 'default': 'اكتب AI بالتعليقات'},
+                'core_benefit': {'type': 'string', 'default': ''},
+                'placements': {'type': 'array', 'items': {'type': 'string'}},
+            },
+            'required': ['topic_ar'],
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'record_campaign_outcome',
+        'description': 'Record real Meta Ads / Reels retention outcomes, diagnose drop-off seconds, or inspect the empirical Iraqi Style Pack leaderboard.',
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'mode': {'type': 'string', 'enum': ['record', 'leaderboard', 'diagnose'], 'default': 'leaderboard'},
+                'project_id': {'type': 'string'},
+                'work_id': {'type': 'string'},
+                'style_pack': {'type': 'string'},
+                'hook_variant': {'type': 'string'},
+                'platform': {'type': 'string'},
+                'views': {'type': 'integer'},
+                'hold_3s_pct': {'type': 'number'},
+                'watch_50_pct': {'type': 'number'},
+                'avg_watch_sec': {'type': 'number'},
+                'video_duration_sec': {'type': 'number'},
+                'dropoff_sec': {'type': 'number'},
+                'ctr_pct': {'type': 'number'},
+                'cpa_usd': {'type': 'number'},
+                'roas': {'type': 'number'},
+                'cod_orders_iraq': {'type': 'integer'},
+                'comment_keyword_count': {'type': 'integer'},
+                'timeline': {'type': 'array', 'items': {'type': 'object'}},
+                'layers': {'type': 'array', 'items': {'type': 'object'}},
+            },
+            'additionalProperties': False,
+        },
+    },
 ]
 
 
@@ -2690,6 +2828,55 @@ class SadeqStudioMCPServer:
             compare_path=args.get('compare_path'),
             sheet_out_path=args.get('sheet_out_path'),
         )
+
+    def _tool_curate_style_pack(self, args: dict[str, Any]) -> dict[str, Any]:
+        sid = str(args.get('style_id') or '').strip()
+        if sid and args.get('decision'):
+            return self.client.post_json('/api/styles/curation', {
+                'style_id': sid,
+                'decision': args['decision'],
+                'note': str(args.get('note') or ''),
+            })
+        qs = '?refresh=1' if args.get('refresh') else ''
+        return self.client.get_json(f'/api/styles/curation{qs}')
+
+    def _tool_export_premiere_bundle(self, args: dict[str, Any]) -> dict[str, Any]:
+        payload = {'project_id': str(args['project_id']).strip(), 'render_prores_alpha': bool(args.get('render_prores_alpha', False))}
+        if args.get('work_id'):
+            payload['work_id'] = str(args['work_id']).strip()
+        return self.client.post_json('/api/export-premiere', payload, timeout=180.0)
+
+    def _tool_list_3d_glb_library(self, args: dict[str, Any]) -> dict[str, Any]:
+        if args.get('image_path'):
+            return self.client.post_json('/api/3d-library/relief-from-image', args, timeout=60.0)
+        return self.client.get_json('/api/3d-library')
+
+    def _tool_track_planar_surface(self, args: dict[str, Any]) -> dict[str, Any]:
+        return self.client.post_json('/api/vfx/planar-track', args, timeout=240.0)
+
+    def _tool_render_bezier_speedramp(self, args: dict[str, Any]) -> dict[str, Any]:
+        return self.client.post_json('/api/vfx/speedramp', args, timeout=240.0)
+
+    def _tool_correct_iraqi_transcript(self, args: dict[str, Any]) -> dict[str, Any]:
+        if str(args.get('mode') or 'correct') == 'prosody':
+            return self.client.post_json('/api/iraqi/direct-prosody', {
+                'script_ar': str(args.get('text') or ''),
+                'persona': str(args.get('persona') or 'confident_modern_iraqi'),
+                'pace': str(args.get('pace') or 'balanced'),
+            })
+        return self.client.post_json('/api/iraqi/correct-transcript', args)
+
+    def _tool_generate_abc_hooks(self, args: dict[str, Any]) -> dict[str, Any]:
+        return self.client.post_json('/api/growth/abc-hooks', args)
+
+    def _tool_record_campaign_outcome(self, args: dict[str, Any]) -> dict[str, Any]:
+        mode = str(args.get('mode') or 'leaderboard')
+        if mode == 'leaderboard':
+            return self.client.get_json('/api/growth/outcomes')
+        payload = dict(args)
+        if mode == 'diagnose':
+            payload['diagnose_only'] = True
+        return self.client.post_json('/api/growth/outcomes', payload)
 
     def call_tool(self, name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
         if name not in self._tool_map:

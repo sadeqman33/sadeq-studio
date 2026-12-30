@@ -60,7 +60,7 @@ def resolve_data_dir(env=None,config_path=None,root=None):
 DATA=resolve_data_dir(); DATA.mkdir(parents=True,exist_ok=True)
 LOCK=threading.RLock(); JOBS={}; STATUS_CACHE={}
 _BOOT_CODE_INFO=ll.compute_code_signature(ROOT)
-_BOOT_STUDIO_VERSION=str(_BOOT_CODE_INFO.get('studio_version') or '0.28.0')
+_BOOT_STUDIO_VERSION=str(_BOOT_CODE_INFO.get('studio_version') or '0.29.0')
 _BOOT_CODE_SIGNATURE=str(_BOOT_CODE_INFO.get('code_signature') or '')
 _BOOT_SERVER_MTIME=float(_BOOT_CODE_INFO.get('server_mtime') or 0.0)
 _SERVER_PID=os.getpid()
@@ -3040,7 +3040,7 @@ def reference_gateway_verify_parity_request(d):
     if resolved_ver: out['export_version']=resolved_ver
     return out
 
-FONT_MIMES={'.ttf':'font/ttf','.otf':'font/otf','.woff2':'font/woff2','.ttc':'font/collection'}
+FONT_MIMES={'.ttf':'font/ttf','.otf':'font/otf','.woff2':'font/woff2','.ttc':'font/collection','.glb':'model/gltf-binary','.gltf':'model/gltf+json','.mjs':'application/javascript; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.html':'text/html; charset=utf-8'}
 
 class H(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
@@ -3177,6 +3177,60 @@ class H(BaseHTTPRequestHandler):
                 import music_intelligence as _mi
                 return self.send_json({'ok':True,'archetypes':list(_mi.MUSIC_ARCHETYPES.values()),'count':len(_mi.MUSIC_ARCHETYPES)})
             if path=='/api/hub': return self.send_json(hub_snapshot_request(q))
+            if path in ('/api/styles/curation','/api/styles/catalog'):
+                import style_curator as _scur
+                bypass=str(q.get('refresh',['0'])[0]).lower() in ('1','true','yes')
+                return self.send_json(_scur.build_styles_curation_catalog(DATA,bypass_cache=bypass))
+            if path=='/api/3d-library':
+                import glb_foundry as _glbf
+                return self.send_json(_glbf.list_glb_library(DATA/'3d-library'))
+            if path=='/api/scene-inspector/scenes':
+                import scene_inspector as _si
+                spid=q.get('project',[None])[0] or None
+                return self.send_json({'ok':True,'scenes':_si.discover_project_scenes(DATA,spid)})
+            if path=='/api/scene-inspector/render-html':
+                import scene_inspector as _si
+                rel_p=q.get('path',[''])[0]
+                spid=q.get('project',[''])[0]
+                swid=q.get('work',[''])[0]
+                if not rel_p: raise ApiError('حدد مسار المشهد path',400)
+                target=_si.resolve_scene_html_path(DATA,rel_p,must_exist=True)
+                ov=_si.load_scene_overrides(DATA,spid,swid) if (spid and swid) else {'nodes':{},'camera':{'zoomOffset':0,'panX':0,'panY':0,'rollDeg':0}}
+                parent_rel=target.parent.relative_to(DATA.resolve()).as_posix()
+                base_href=f'/scene-assets/{parent_rel}/' if parent_rel and parent_rel!='.' else '/scene-assets/'
+                rendered=_si.inject_inspector_bridge_html(target.read_text(encoding='utf-8'),ov,base_href=base_href).encode('utf-8')
+                self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Content-Length',str(len(rendered))); self.end_headers(); self.wfile.write(rendered); return
+            if path=='/api/scene-overrides':
+                import scene_inspector as _si
+                spid=q.get('project',[''])[0]; swid=q.get('work',[''])[0]
+                if not spid or not swid: raise ApiError('حدد project و work',400)
+                return self.send_json({'ok':True,'overrides':_si.load_scene_overrides(DATA,spid,swid)})
+            if path=='/api/growth/outcomes':
+                import retention_growth_loop as _rgl
+                return self.send_json(_rgl.get_style_performance_leaderboard(DATA))
+            if len(parts)==2 and parts[0]=='3d-library' and re.fullmatch(r'[A-Za-z0-9_.-]+\.glb',parts[1]):
+                import glb_foundry as _glbf
+                lib_dir=(DATA/'3d-library').resolve()
+                if not (lib_dir/parts[1]).is_file(): _glbf.ensure_default_glb_library(lib_dir)
+                cand=(lib_dir/parts[1]).resolve()
+                if not cand.is_relative_to(lib_dir) or not cand.is_file(): return self.send_json({'error':'المجسم غير موجود'},404)
+                return self.file(cand)
+            if len(parts)>=2 and parts[0]=='scene-assets':
+                rel_asset='/'.join(parts[1:])
+                droot=DATA.resolve()
+                cand=(droot/rel_asset).resolve()
+                if not cand.is_relative_to(droot) or not cand.is_file(): return self.send_json({'error':'ملف المشهد غير موجود'},404)
+                return self.file(cand)
+            if len(parts)>=2 and parts[0]=='studio':
+                studio_mounts={'ae_motion_kit.js','studio_textures.js','studio_tricks_kit.js','editorial_bento_kit.js','studio_3d_kit.mjs','infinite_spatial_kit.mjs','studio_glb_loader.mjs'}
+                if len(parts)==2 and parts[1] in studio_mounts:
+                    return self.file(ROOT/parts[1])
+                if len(parts)>=3 and parts[1]=='three':
+                    for base_three in (ROOT/'third-party'/'three', Path.home()/'.gemini'/'config'/'skills'/'motionmaxxing'/'runtime'/'hero3d'/'vendor'):
+                        if base_three.is_dir():
+                            cand=(base_three/'/'.join(parts[2:])).resolve()
+                            if cand.is_relative_to(base_three.resolve()) and cand.is_file(): return self.file(cand)
+                    return self.send_json({'error':'Three.js غير موجود'},404)
             if len(parts)==4 and parts[0]=='hub-thumb' and parts[3].endswith('.jpg'):
                 p=project(parts[1]); wid_t=parts[2]; ver_t=parts[3][:-4]
                 if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}',wid_t) or not re.fullmatch(r'[A-Za-z0-9_-]{1,40}',ver_t):
@@ -3262,9 +3316,13 @@ class H(BaseHTTPRequestHandler):
             if path=='/font-alexandria.ttf': return self.file(typo.FONTS['Alexandria'])
             if path in ('/hub','/hub/'):
                 return self.file(ROOT/'hub.html')
+            if path in ('/styles','/styles/'):
+                return self.file(ROOT/'styles_gallery.html')
+            if path in ('/scene-inspector','/scene-inspector/'):
+                return self.file(ROOT/'scene_inspector.html')
             if path in ('/review','/review/') or (len(parts)==3 and parts[0]=='review' and re.fullmatch(r'[A-Za-z0-9_-]{1,64}',parts[1]) and re.fullmatch(r'[A-Za-z0-9_-]{1,64}',parts[2])):
                 return self.file(ROOT/'review.html')
-            if path in ['/','/index.html','/app.js','/style.css','/logo.png','/motion.js','/motion.css','/layers.js','/layers_ui.js','/layer_geometry.js','/editor_history.js','/timeline_tools.js','/captions_ui.js','/timeline_geometry.js','/timeline_ui.js','/bank_motion.js','/motion_bank_ui.js','/motion_bank.css','/studio_ui.js','/studio_ui.css','/review.html','/review.js','/review.css','/hub.html','/hub.js','/hub.css']: return self.file(ROOT/('index.html' if path=='/' else path[1:]))
+            if path in ['/','/index.html','/app.js','/style.css','/logo.png','/motion.js','/motion.css','/layers.js','/layers_ui.js','/layer_geometry.js','/editor_history.js','/timeline_tools.js','/captions_ui.js','/timeline_geometry.js','/timeline_ui.js','/bank_motion.js','/motion_bank_ui.js','/motion_bank.css','/studio_ui.js','/studio_ui.css','/review.html','/review.js','/review.css','/hub.html','/hub.js','/hub.css','/styles_gallery.html','/styles_gallery.js','/styles_gallery.css','/scene_inspector.html','/scene_inspector.js','/scene_inspector.css']: return self.file(ROOT/('index.html' if path=='/' else path[1:]))
             return self.send_json({'error':'غير موجود'},404)
         except ApiError as e: self.send_json(e.payload,e.status)
         except Exception as e: self.send_json({'error':str(e)},400)
@@ -3332,6 +3390,95 @@ class H(BaseHTTPRequestHandler):
                     enforced_by=d.get('enforced_by') if isinstance(d.get('enforced_by'),list) else [],
                     data_dir=DATA,
                 ))
+            if path=='/api/styles/curation':
+                import style_curator as _scur
+                return self.send_json(_scur.set_style_curation_decision(
+                    DATA,
+                    str(d.get('style_id') or d.get('id') or '').strip(),
+                    str(d.get('decision') or 'pending_review').strip(),
+                    str(d.get('note') or ''),
+                    sync_taste_memory=bool(d.get('sync_taste_memory',True)),
+                ))
+            if path=='/api/scene-overrides':
+                import scene_inspector as _si
+                spid=str(d.get('project_id') or d.get('project') or '').strip()
+                swid=str(d.get('work_id') or d.get('work') or '').strip()
+                ov_payload=d.get('overrides') if isinstance(d.get('overrides'),dict) else d
+                return self.send_json({'ok':True,'overrides':_si.save_scene_overrides(DATA,spid,swid,ov_payload)})
+            if path=='/api/scene-preview-render':
+                import scene_inspector as _si
+                rel_p=str(d.get('path') or d.get('rel_path') or '').strip()
+                if not rel_p: raise ApiError('حدد path للمشهد',400)
+                scene_file=_si.resolve_scene_html_path(DATA,rel_p,must_exist=True)
+                spid=str(d.get('project_id') or 'preview').strip()
+                out_dir=DATA/'scene-previews'/re.sub(r'[^A-Za-z0-9_-]','_',spid)[:48]
+                out_dir.mkdir(parents=True,exist_ok=True)
+                out_mp4=out_dir/f'{scene_file.stem}_draft.mp4'
+                dur_s=max(1.0,min(60.0,float(d.get('duration_sec') or 6.0)))
+                fps_v=int(d.get('fps') or 30)
+                cmd=['node',str(ROOT/'render_shutter_3d.mjs'),'--root',str(scene_file.parent),'--entry',scene_file.name,'--out',str(out_mp4),'--fps',str(fps_v),'--frames',str(max(1,int(round(dur_s*fps_v)))),'--preview']
+                proc=subprocess.run(cmd,capture_output=True,text=True,timeout=120)
+                if proc.returncode!=0: raise ApiError(f'فشل رندر المسودة: {proc.stderr[-300:]}',500)
+                return self.send_json({'ok':True,'preview_mp4':str(out_mp4),'url':f'/scene-assets/{out_mp4.relative_to(DATA.resolve()).as_posix()}','log':proc.stdout.strip()})
+            if path=='/api/export-premiere':
+                import premiere_bridge as _pb
+                spid=str(d.get('project_id') or d.get('id') or '').strip()
+                swid=str(d.get('work_id') or '').strip() or None
+                return self.send_json(_pb.export_premiere_bundle(
+                    DATA,spid,swid,
+                    render_prores_alpha=bool(d.get('render_prores_alpha',False)),
+                    extra_stems=d.get('extra_stems') if isinstance(d.get('extra_stems'),dict) else None,
+                ))
+            if path=='/api/3d-library/relief-from-image':
+                import glb_foundry as _glbf
+                img_p=str(d.get('image_path') or '').strip()
+                if not img_p: raise ApiError('حدد image_path',400)
+                out_name=re.sub(r'[^A-Za-z0-9_-]','_',str(d.get('name') or Path(img_p).stem))[:48]+'.glb'
+                out_glb=(DATA/'3d-library'/out_name)
+                res=_glbf.image_to_3d_relief_glb(img_p,out_glb,grid=int(d.get('grid') or 64),thickness=float(d.get('thickness') or 0.28))
+                res['url']=f'/3d-library/{out_name}'
+                return self.send_json(res)
+            if path=='/api/vfx/planar-track':
+                import vfx_tracker_speedramp as _vfx
+                vpath=str(d.get('video_path') or '').strip()
+                if not vpath: raise ApiError('حدد video_path',400)
+                if d.get('overlay_rgba_path') and d.get('out_mp4'):
+                    return self.send_json(_vfx.render_tracked_planar_overlay(vpath,d['overlay_rgba_path'],d['out_mp4'],d.get('quad'),anchor_frame=int(d.get('anchor_frame') or 0),opacity=float(d.get('opacity') or 1.0)))
+                return self.send_json(_vfx.track_planar_surface(vpath,d.get('quad'),anchor_frame=int(d.get('anchor_frame') or 0),max_frames=int(d['max_frames']) if d.get('max_frames') is not None else None,smooth_window=int(d.get('smooth_window') or 5)))
+            if path=='/api/vfx/speedramp':
+                import vfx_tracker_speedramp as _vfx
+                vpath=str(d.get('video_path') or '').strip()
+                out_mp4=str(d.get('out_mp4') or '').strip()
+                kfs=d.get('keyframes') or [{'t':0.0,'speed':1.0},{'t':0.35,'speed':3.5},{'t':0.7,'speed':0.4},{'t':1.0,'speed':1.0}]
+                if not vpath or not out_mp4:
+                    return self.send_json({'ok':True,'curve':_vfx.evaluate_bezier_speed_curve(kfs,float(d.get('out_duration_sec') or 3.0),float(d.get('out_fps') or 60.0))})
+                return self.send_json(_vfx.render_optical_flow_speedramp(vpath,out_mp4,kfs,out_duration_sec=float(d['out_duration_sec']) if d.get('out_duration_sec') is not None else None,out_fps=float(d.get('out_fps') or 60.0)))
+            if path=='/api/iraqi/correct-transcript':
+                import iraqi_asr_prosody as _iap
+                pterms=list(d.get('project_terms') or [])
+                spid=str(d.get('project_id') or '').strip()
+                if spid and (DATA/spid).is_dir(): pterms.extend(_iap.extract_project_terms(DATA/spid))
+                return self.send_json(_iap.correct_iraqi_transcript(d.get('transcript') if d.get('transcript') is not None else str(d.get('text') or ''),project_terms=pterms,custom_lexicon=d.get('custom_lexicon')))
+            if path=='/api/iraqi/direct-prosody':
+                import iraqi_asr_prosody as _iap
+                res=_iap.direct_iraqi_prosody(str(d.get('script_ar') or d.get('text') or ''),persona=str(d.get('persona') or 'confident_modern_iraqi'),pace=str(d.get('pace') or 'balanced'))
+                res['ffmpeg_filter']=_iap.build_prosody_ffmpeg_filter(res.get('clauses') or [])
+                return self.send_json(res)
+            if path=='/api/growth/abc-hooks':
+                import retention_growth_loop as _rgl
+                return self.send_json(_rgl.generate_abc_hook_variants(
+                    str(d.get('topic_ar') or d.get('topic') or ''),
+                    style_pack=str(d.get('style_pack') or 'custom-infinite-spatial-3d-canvas'),
+                    offer_or_cta=str(d.get('offer_or_cta') or 'اكتب AI بالتعليقات'),
+                    core_benefit=str(d.get('core_benefit') or ''),
+                    placements=d.get('placements'),
+                    base_layers=d.get('base_layers'),
+                ))
+            if path=='/api/growth/outcomes':
+                import retention_growth_loop as _rgl
+                if d.get('diagnose_only') and d.get('dropoff_sec') is not None:
+                    return self.send_json(_rgl.diagnose_retention_dropoff(float(d['dropoff_sec']),d.get('timeline') or [],d.get('layers') or [],hold_3s_pct=d.get('hold_3s_pct')))
+                return self.send_json(_rgl.record_campaign_outcome(DATA,d,sync_learnings=bool(d.get('sync_learnings',True))))
             if path=='/api/export-qa':
                 return self.send_json(export_qa_request(d))
             if path=='/api/music-intelligence':

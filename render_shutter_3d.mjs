@@ -52,7 +52,21 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.webm': 'video/webm',
   '.mp4': 'video/mp4',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
 };
+
+function findDefaultDataDir() {
+  if (process.env.SADEQ_DATA_DIR) return process.env.SADEQ_DATA_DIR;
+  try {
+    const cfgPath = path.join(os.homedir(), '.config', 'sadeq-studio', 'runtime.json');
+    if (fs.existsSync(cfgPath)) {
+      const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8'));
+      if (cfg && typeof cfg.data_dir === 'string' && cfg.data_dir.trim()) return cfg.data_dir.trim();
+    }
+  } catch {}
+  return path.join(__dirname, 'data');
+}
 
 function findDefaultThreeDir() {
   const candidates = [
@@ -72,12 +86,15 @@ const args = {
   sheet: '',
   audio: '',
   threeDir: findDefaultThreeDir(),
+  glbDir: path.join(findDefaultDataDir(), '3d-library'),
   fps: 60,
   frames: 720,
   width: 1080,
   height: 1920,
   workers: 4,
   crf: 15,
+  preset: 'medium',
+  preview: false,
   shutter: 180,
   subframes: 5,
   transitionSubframes: 14,
@@ -86,35 +103,50 @@ const args = {
   chrome: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
 };
 
+const _explicitFlags = new Set();
 for (let i = 2; i < process.argv.length; i++) {
   const k = process.argv[i];
   if (k === '--sheet-only') { args.sheetOnly = true; continue; }
+  if (k === '--preview') { args.preview = true; continue; }
   if (k === '--help' || k === '-h') {
-    console.log('Usage: node render_shutter_3d.mjs --root <dir> --entry <file.html> --out <out.mp4> [--audio <wav>] [--sheet <png>] [--sheet-only] [--fps 60] [--frames 720] [--shutter 180] [--subframes 5] [--transition-subframes 14]');
+    console.log('Usage: node render_shutter_3d.mjs --root <dir> --entry <file.html> --out <out.mp4> [--audio <wav>] [--sheet <png>] [--sheet-only] [--preview] [--fps 60] [--frames 720] [--shutter 180] [--subframes 5] [--transition-subframes 14]');
     process.exit(0);
   }
   const v = process.argv[++i];
+  _explicitFlags.add(k);
   if (k === '--root') args.root = v;
   else if (k === '--entry') args.entry = v;
   else if (k === '--out') args.out = v;
   else if (k === '--sheet') args.sheet = v;
   else if (k === '--audio') args.audio = v;
   else if (k === '--three-dir') args.threeDir = v;
+  else if (k === '--glb-dir') args.glbDir = v;
   else if (k === '--frames') args.frames = Number(v);
   else if (k === '--fps') args.fps = Number(v);
   else if (k === '--width') args.width = Number(v);
   else if (k === '--height') args.height = Number(v);
   else if (k === '--workers') args.workers = Math.max(1, Number(v));
   else if (k === '--crf') args.crf = Number(v);
+  else if (k === '--preset') args.preset = v;
   else if (k === '--shutter') args.shutter = Number(v);
   else if (k === '--subframes') args.subframes = Math.max(1, Number(v));
   else if (k === '--transition-subframes') args.transitionSubframes = Math.max(1, Number(v));
   else if (k === '--sheet-times') args.sheetTimes = v.split(',').map(Number).filter(Number.isFinite);
 }
+if (args.preview) {
+  const durSec = args.frames / Math.max(1, args.fps);
+  if (!_explicitFlags.has('--fps')) args.fps = 30;
+  if (!_explicitFlags.has('--frames')) args.frames = Math.max(1, Math.round(durSec * args.fps));
+  if (!_explicitFlags.has('--subframes')) args.subframes = 1;
+  if (!_explicitFlags.has('--transition-subframes')) args.transitionSubframes = 2;
+  if (!_explicitFlags.has('--crf')) args.crf = 23;
+  if (!_explicitFlags.has('--preset')) args.preset = 'ultrafast';
+}
 
-function startStaticServer(rootDir, threeDir) {
+function startStaticServer(rootDir, threeDir, glbDir = '') {
   const resolvedRoot = path.resolve(rootDir);
   const resolvedThree = threeDir ? path.resolve(threeDir) : '';
+  const resolvedGlb = glbDir ? path.resolve(glbDir) : '';
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
       const rel = decodeURIComponent((req.url || '/').split('?')[0]).replace(/^\/+/, '');
@@ -131,6 +163,12 @@ function startStaticServer(rootDir, threeDir) {
         full = path.join(__dirname, 'studio_3d_kit.mjs');
       } else if (rel === 'studio/infinite_spatial_kit.mjs') {
         full = path.join(__dirname, 'infinite_spatial_kit.mjs');
+      } else if (rel === 'studio/studio_glb_loader.mjs') {
+        full = path.join(__dirname, 'studio_glb_loader.mjs');
+      } else if (rel.startsWith('3d-library/') && resolvedGlb) {
+        const sub = rel.slice('3d-library/'.length);
+        const cand = path.resolve(resolvedGlb, sub);
+        if (cand.startsWith(resolvedGlb)) full = cand;
       } else if (rel.startsWith('studio/three/') && resolvedThree) {
         const sub = rel.slice('studio/three/'.length);
         const cand = path.resolve(resolvedThree, sub);
@@ -191,9 +229,11 @@ async function installShutterHelper(page, width, height) {
 
 async function main() {
   const t0 = Date.now();
-  const { server, baseUrl } = await startStaticServer(args.root, args.threeDir);
+  const { server, baseUrl } = await startStaticServer(args.root, args.threeDir, args.glbDir);
   const url = `${baseUrl}/${args.entry}`;
   const dtShutter = (args.shutter / 360.0) / args.fps;
+  const outW = args.preview ? Math.max(2, Math.round(args.width * 0.5 / 2) * 2) : args.width;
+  const outH = args.preview ? Math.max(2, Math.round(args.height * 0.5 / 2) * 2) : args.height;
 
   const browser = await chromium.launch({
     headless: true,
@@ -247,14 +287,14 @@ async function main() {
   fs.mkdirSync(path.dirname(path.resolve(args.out)), { recursive: true });
   const ffArgs = [
     '-y', '-v', 'error',
-    '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${args.width}x${args.height}`, '-r', String(args.fps),
+    '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${outW}x${outH}`, '-r', String(args.fps),
     '-i', 'pipe:0',
   ];
   if (args.audio) ffArgs.push('-i', args.audio);
   ffArgs.push(
     '-map', '0:v:0',
-    ...(args.audio ? ['-map', '1:a:0', '-c:a', 'aac', '-b:a', '256k', '-shortest'] : []),
-    '-c:v', 'libx264', '-preset', 'medium', '-crf', String(args.crf),
+    ...(args.audio ? ['-map', '1:a:0', '-c:a', 'aac', '-b:a', args.preview ? '128k' : '256k', '-shortest'] : []),
+    '-c:v', 'libx264', '-preset', args.preset || 'medium', '-crf', String(args.crf),
     '-pix_fmt', 'yuv420p',
     '-x264-params', 'colorprim=bt709:transfer=bt709:colormatrix=bt709:fullrange=off',
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
@@ -288,8 +328,10 @@ async function main() {
       if (f >= args.frames) break;
       while (ready.size > args.workers * 3) await new Promise((r) => setTimeout(r, 10));
       await pg.evaluate(({ ts, dt, n, nt }) => window.__renderShutter(ts, dt, n, nt), { ts: f / args.fps, dt: dtShutter, n: args.subframes, nt: args.transitionSubframes });
-      const jpgBuf = await pg.screenshot({ type: 'jpeg', quality: 96 });
-      const { data } = await sharp(jpgBuf).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      const jpgBuf = await pg.screenshot({ type: 'jpeg', quality: args.preview ? 86 : 96 });
+      let pipe = sharp(jpgBuf).removeAlpha();
+      if (outW !== args.width || outH !== args.height) pipe = pipe.resize(outW, outH);
+      const { data } = await pipe.raw().toBuffer({ resolveWithObject: true });
       ready.set(f, data);
       flush();
     }

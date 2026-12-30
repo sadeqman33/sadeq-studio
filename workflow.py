@@ -202,6 +202,27 @@ def main(argv=None):
     taste_add_cmd.add_argument('--rule-en',default='')
     taste_add_cmd.add_argument('--detail',default='')
     taste_add_cmd.add_argument('--enforced-by',action='append',default=[])
+    scur_cmd=sub.add_parser('styles-curation',help='List or decide style codegen approvals')
+    scur_cmd.add_argument('--style-id',default='')
+    scur_cmd.add_argument('--decision',choices=['approved_for_codegen','rejected','pending_review'],default=None)
+    scur_cmd.add_argument('--note',default='')
+    pb_cmd=sub.add_parser('export-premiere',help='Export open-tracks Adobe Premiere Pro / Sadeq Flow bundle')
+    pb_cmd.add_argument('--project',required=True)
+    pb_cmd.add_argument('--work',default=None)
+    pb_cmd.add_argument('--prores-alpha',action='store_true')
+    glb_cmd=sub.add_parser('glb-library',help='List or build the 360-degree PBR .glb 3D library')
+    glb_cmd.add_argument('--force',action='store_true')
+    glb_cmd.add_argument('--from-image',default=None)
+    glb_cmd.add_argument('--name',default=None)
+    ic_cmd=sub.add_parser('iraqi-correct',help='Post-correct Iraqi Arabic transcript or generate prosody direction')
+    ic_cmd.add_argument('--text',required=True)
+    ic_cmd.add_argument('--mode',choices=['correct','prosody'],default='correct')
+    ic_cmd.add_argument('--project',default='')
+    abc_cmd=sub.add_parser('abc-hooks',help='Generate 3 Iraqi A/B/C first-3-second hook variants + placement layouts')
+    abc_cmd.add_argument('--topic',required=True)
+    abc_cmd.add_argument('--style-pack',default='custom-infinite-spatial-3d-canvas')
+    abc_cmd.add_argument('--cta',default='اكتب AI بالتعليقات')
+    go_cmd=sub.add_parser('growth-outcomes',help='Show empirical Iraqi Style Pack performance leaderboard')
     cp_cmd=sub.add_parser('cutout-pro',help='Run v3.0 SOTA VFX Video Matting (SAM 2.1 Video + MatAnyone + ViTMatte + Pyramid Color Unmix)')
     cp_cmd.add_argument('--input',required=True)
     cp_cmd.add_argument('--out-dir',required=True)
@@ -548,6 +569,29 @@ def main(argv=None):
             detail=args.detail,
             enforced_by=args.enforced_by or [],
         )
+    elif args.action=='styles-curation':
+        if args.style_id and args.decision:
+            result=client.call('/api/styles/curation',{'style_id':args.style_id,'decision':args.decision,'note':args.note})
+        else:
+            result=client.call('/api/styles/curation')
+    elif args.action=='export-premiere':
+        pid=client.resolve(args.project)['id']
+        result=client.call('/api/export-premiere',{'project_id':pid,'work_id':args.work,'render_prores_alpha':bool(args.prores_alpha)},timeout=180)
+    elif args.action=='glb-library':
+        if args.from_image:
+            result=client.call('/api/3d-library/relief-from-image',{'image_path':args.from_image,'name':args.name})
+        else:
+            result=client.call('/api/3d-library')
+    elif args.action=='iraqi-correct':
+        if args.mode=='prosody':
+            result=client.call('/api/iraqi/direct-prosody',{'script_ar':args.text})
+        else:
+            pid=client.resolve(args.project)['id'] if args.project else ''
+            result=client.call('/api/iraqi/correct-transcript',{'text':args.text,'project_id':pid})
+    elif args.action=='abc-hooks':
+        result=client.call('/api/growth/abc-hooks',{'topic_ar':args.topic,'style_pack':args.style_pack,'offer_or_cta':args.cta})
+    elif args.action=='growth-outcomes':
+        result=client.call('/api/growth/outcomes')
     elif args.action=='cutout-pro':
         import pro_matting_engine as pme
         crop=tuple(int(v) for v in args.crop.split(':')) if args.crop else None

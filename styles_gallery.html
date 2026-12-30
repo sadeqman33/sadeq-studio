@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>معرض واعتماد الستايلات • Sadeq Studio</title>
+  <link rel="icon" type="image/png" href="/logo.png">
+  <link rel="stylesheet" href="/styles_gallery.css">
+</head>
+<body>
+  <header class="sg-header">
+    <div class="sg-brand">
+      <a class="sg-brand-link" href="/hub" title="العودة إلى مكتبة الفيديوهات">
+        <img src="/logo.png" alt="Sadeq Studio" class="sg-brand-logo">
+      </a>
+      <div class="sg-brand-text">
+        <h1>معرض واعتماد الستايلات</h1>
+        <span class="sg-brand-sub" dir="ltr">SADEQ STUDIO · VISUAL STYLE CURATOR</span>
+      </div>
+    </div>
+
+    <div class="sg-search-wrap">
+      <svg class="sg-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="11" cy="11" r="7"></circle>
+        <path d="m20 20-3.5-3.5"></path>
+      </svg>
+      <input id="stylesSearch" type="search" placeholder="ابحث باسم الستايل، العائلة، المصدر، أو الماكرو…" aria-label="البحث في الستايلات">
+    </div>
+
+    <nav class="sg-nav" aria-label="التنقل السريع">
+      <a class="sg-btn ghost" href="/hub">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+          <path d="m10 9 5 3-5 3Z"></path>
+        </svg>
+        <span>مكتبة الفيديوهات</span>
+      </a>
+      <a class="sg-btn ghost" href="/scene-inspector">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"></path>
+          <circle cx="12" cy="12" r="3"></circle>
+        </svg>
+        <span>فاحص المشاهد</span>
+      </a>
+      <a class="sg-btn ghost" href="/">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+          <path d="M9 4v16"></path>
+        </svg>
+        <span>المحرر</span>
+      </a>
+      <button id="stylesRefreshBtn" type="button" class="sg-btn primary" title="تحديث كتالوج الستايلات">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+          <path d="M21 3v6h-6"></path>
+        </svg>
+        <span>تحديث</span>
+      </button>
+    </nav>
+  </header>
+
+  <main class="sg-main">
+    <!-- Summary Metric Pills -->
+    <section class="sg-metrics" id="summaryMetrics" aria-label="ملخص الستايلات">
+      <button type="button" class="sg-metric-pill" data-jump-filter="all">
+        <span class="sg-metric-label">إجمالي العناصر</span>
+        <strong id="mTotalItems">0</strong>
+      </button>
+      <button type="button" class="sg-metric-pill is-amber" data-jump-filter="pulled_pending">
+        <span class="sg-metric-label">مسحوبة بانتظار موافقتك</span>
+        <strong id="mPulledPending">0</strong>
+      </button>
+      <button type="button" class="sg-metric-pill is-emerald" data-jump-filter="approved">
+        <span class="sg-metric-label">موافق عليها لبناء الكود</span>
+        <strong id="mApproved">0</strong>
+      </button>
+      <button type="button" class="sg-metric-pill is-sky" data-jump-filter="ready_engines">
+        <span class="sg-metric-label">محركات كود جاهزة</span>
+        <strong id="mReadyEngines">0</strong>
+      </button>
+      <button type="button" class="sg-metric-pill is-violet" data-jump-filter="visual_tricks">
+        <span class="sg-metric-label">الخدع البصرية</span>
+        <strong id="mVisualTricks">0</strong>
+      </button>
+      <button type="button" class="sg-metric-pill is-rose" data-jump-filter="rejected">
+        <span class="sg-metric-label">مرفوضة</span>
+        <strong id="mRejected">0</strong>
+      </button>
+    </section>
+
+    <!-- Expandable Approved Codegen Queue Bar -->
+    <section class="sg-queue-bar" id="codegenQueueBar" data-has-items="false" aria-label="قائمة الموافق عليها لبناء الكود">
+      <div class="sg-queue-head">
+        <button id="queueToggleBtn" type="button" class="sg-queue-toggle" aria-expanded="false" aria-controls="codegenQueueBody">
+          <svg class="ico sg-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m6 9 6 6 6-6"></path>
+          </svg>
+          <span class="sg-queue-title">قائمة الموافق عليها لبناء الكود</span>
+          <span id="queueCountBadge" class="sg-pill is-emerald">0</span>
+          <span id="queueHintText" class="sg-queue-hint">اختار الستايلات اللي تعجبك من المعرض، وبعدين انسخ القائمة وگول «يلا ابنِ هذني»</span>
+        </button>
+
+        <div class="sg-queue-actions">
+          <button id="copyBriefBtn" type="button" class="sg-btn emerald" disabled title="نسخ قائمة الستايلات الموافق عليها مع ملاحظاتك لصادق استوديو">
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="9" width="13" height="13" rx="2"></rect>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+            </svg>
+            <span>نسخ أمر البناء («يلا ابنِ هذني»)</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="codegenQueueBody" class="sg-queue-body" hidden>
+        <div id="codegenQueueList" class="sg-queue-list"></div>
+      </div>
+    </section>
+
+    <!-- Filter Tabs & Secondary Controls -->
+    <section class="sg-toolbar" aria-label="تصفية وترتيب الستايلات">
+      <div class="sg-tabs" id="filterTabs" role="tablist" aria-label="تصنيفات الستايلات">
+        <button type="button" class="sg-tab" data-filter="all" role="tab" aria-selected="false">
+          <span>الكل</span>
+          <span id="cntAll" class="sg-pill">0</span>
+        </button>
+        <button type="button" class="sg-tab is-highlight active" data-filter="pulled_pending" role="tab" aria-selected="true">
+          <i class="sg-dot dot-amber"></i>
+          <span>مسحوبة بانتظار موافقتك (LoRA / مراجع)</span>
+          <span id="cntPulledPending" class="sg-pill is-amber">0</span>
+        </button>
+        <button type="button" class="sg-tab" data-filter="approved" role="tab" aria-selected="false">
+          <i class="sg-dot dot-emerald"></i>
+          <span>موافق عليها لبناء الكود</span>
+          <span id="cntApproved" class="sg-pill is-emerald">0</span>
+        </button>
+        <button type="button" class="sg-tab" data-filter="ready_engines" role="tab" aria-selected="false">
+          <i class="sg-dot dot-sky"></i>
+          <span>محركات كود جاهزة</span>
+          <span id="cntReadyEngines" class="sg-pill">0</span>
+        </button>
+        <button type="button" class="sg-tab" data-filter="visual_tricks" role="tab" aria-selected="false">
+          <i class="sg-dot dot-violet"></i>
+          <span id="tabTricksLabel">الخدع البصرية (6)</span>
+          <span id="cntVisualTricks" class="sg-pill">0</span>
+        </button>
+        <button type="button" class="sg-tab" data-filter="rejected" role="tab" aria-selected="false">
+          <i class="sg-dot dot-rose"></i>
+          <span>مرفوضة</span>
+          <span id="cntRejected" class="sg-pill is-rose">0</span>
+        </button>
+      </div>
+
+      <div class="sg-toolbar-controls">
+        <select id="familyFilter" class="sg-select" aria-label="تصفية حسب العائلة">
+          <option value="all">كل العائلات</option>
+        </select>
+        <select id="sortSelect" class="sg-select" aria-label="ترتيب الستايلات">
+          <option value="priority">الأولوية (بانتظار الموافقة أولاً)</option>
+          <option value="asl_fast">الأسرع إيقاعاً (ASL)</option>
+          <option value="name">الأبجدي</option>
+        </select>
+      </div>
+    </section>
+
+    <div id="galleryError" class="sg-error" role="alert" hidden></div>
+
+    <!-- Live Animated Cards Grid -->
+    <section id="stylesGrid" class="sg-grid" aria-label="بطاقات معاينة الستايلات"></section>
+
+    <div id="galleryEmpty" class="sg-empty" hidden>
+      <svg class="sg-empty-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+        <path d="M8 12h8M12 8v8"></path>
+      </svg>
+      <b id="galleryEmptyTitle">ماكو ستايلات مطابقة حالياً</b>
+      <p id="galleryEmptyDesc">جرّب تغيّر التبويب أو تمسح البحث حتى تشوف باقي الستايلات.</p>
+      <button id="resetFiltersBtn" type="button" class="sg-btn primary">عرض كل الستايلات</button>
+    </div>
+  </main>
+
+  <!-- Large Live Preview & Inspection Modal -->
+  <div id="inspectModal" class="sg-modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" hidden>
+    <div class="sg-modal-backdrop" id="modalBackdrop"></div>
+    <div class="sg-modal-panel">
+      <button id="modalCloseBtn" type="button" class="sg-modal-close" aria-label="إغلاق المعاينة">✕</button>
+      <div class="sg-modal-body">
+        <div class="sg-modal-stage-wrap">
+          <canvas id="modalCanvas" width="330" height="510" class="sg-modal-canvas"></canvas>
+          <span class="sg-live-pill">60fps LIVE PREVIEW</span>
+        </div>
+        <div class="sg-modal-info">
+          <div id="modalBadges" class="sg-badge-row"></div>
+          <h2 id="modalTitle"></h2>
+          <p id="modalSubtitle" class="sg-modal-en" dir="ltr"></p>
+          <p id="modalSummary" class="sg-modal-summary"></p>
+
+          <div class="sg-modal-section">
+            <span class="sg-meta-label">لوحة الألوان (انقر لنسخ الكود)</span>
+            <div id="modalPalette" class="sg-modal-palette"></div>
+          </div>
+
+          <div class="sg-modal-section">
+            <span class="sg-meta-label">الخطوط والإيقاع</span>
+            <div id="modalSpecs" class="sg-modal-specs"></div>
+          </div>
+
+          <div class="sg-modal-section">
+            <span class="sg-meta-label">الماكروز المميزة</span>
+            <div id="modalMacros" class="sg-chip-list"></div>
+          </div>
+
+          <div id="modalSourceRow" class="sg-modal-source" hidden>
+            <a id="modalSourceLink" href="#" target="_blank" rel="noopener noreferrer" class="sg-source-link">فتح المرجع الأصلي ↗</a>
+          </div>
+
+          <div class="sg-modal-curation">
+            <input id="modalNoteInput" type="text" class="sg-note-input" placeholder="ملاحظة سريعة لصادق استوديو..." aria-label="ملاحظة سريعة لصادق استوديو">
+            <div class="sg-card-actions">
+              <button id="modalApproveBtn" type="button" class="sg-act-btn is-approve">✓ موافق — ابنِ له كود</button>
+              <button id="modalRejectBtn" type="button" class="sg-act-btn is-reject">✕ رفض</button>
+              <button id="modalResetBtn" type="button" class="sg-act-btn is-reset">↺ انتظار</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="galleryToast" class="sg-toast" role="status" aria-live="polite" hidden></div>
+  <script src="/styles_gallery.js"></script>
+</body>
+</html>

@@ -1645,11 +1645,14 @@ def _normalize_custom_pack(raw_pack: dict[str, Any], *, strict: bool = True) -> 
     return normalized
 
 
+_CUSTOM_PACKS_CACHE: dict[str, tuple[tuple[Any, ...], dict[str, dict[str, Any]]]] = {}
+
+
 def load_custom_style_packs(data_dir: str | Path | None) -> dict[str, dict[str, Any]]:
     """Load persisted custom Style Packs from `<data_dir>/style-packs/*.json`.
 
     Corrupt or malformed JSON files are gracefully skipped so one bad file never
-    breaks Studio startup or built-in packs.
+    breaks Studio startup or built-in packs. Uses an mtime+size key cache for <1ms reads.
     """
     if not data_dir:
         return {}
@@ -1657,11 +1660,22 @@ def load_custom_style_packs(data_dir: str | Path | None) -> dict[str, dict[str, 
     if not packs_dir.is_dir():
         return {}
 
-    loaded: dict[str, dict[str, Any]] = {}
     try:
         entries = sorted(packs_dir.glob('*.json'), key=lambda p: p.name.casefold())
+        dir_key = str(packs_dir.resolve())
+        sig = tuple(
+            (p.name, st.st_mtime_ns, st.st_size)
+            for p in entries
+            if p.is_file() and not p.name.startswith('.')
+            for st in (p.stat(),)
+        )
+        cached = _CUSTOM_PACKS_CACHE.get(dir_key)
+        if cached is not None and cached[0] == sig:
+            return copy.deepcopy(cached[1])
     except OSError:
         return {}
+
+    loaded: dict[str, dict[str, Any]] = {}
 
     for path in entries:
         if not path.is_file() or path.name.startswith('.'):
@@ -1677,6 +1691,7 @@ def load_custom_style_packs(data_dir: str | Path | None) -> dict[str, dict[str, 
             loaded[pid] = pack
         except (OSError, ValueError, TypeError, json.JSONDecodeError):
             continue
+    _CUSTOM_PACKS_CACHE[dir_key] = (sig, copy.deepcopy(loaded))
     return loaded
 
 
@@ -1684,6 +1699,7 @@ def save_custom_style_pack(data_dir: str | Path, pack_dict: dict[str, Any]) -> d
     """Validate, enforce guardrails on, and atomically save a custom Style Pack JSON."""
     if not data_dir:
         raise ValueError('data_dir is required to save a custom style pack')
+    _CUSTOM_PACKS_CACHE.clear()
 
     normalized = _normalize_custom_pack(pack_dict, strict=True)
     now_iso = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')

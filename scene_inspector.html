@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>مفتش المشاهد التفاعلي • Sadeq Studio</title>
+  <link rel="icon" type="image/png" href="/logo.png">
+  <link rel="stylesheet" href="/scene_inspector.css">
+</head>
+<body>
+  <header class="si-header">
+    <div class="si-brand">
+      <a class="brand-link" href="/" title="العودة إلى محرر Sadeq Studio">
+        <img src="/logo.png" alt="Sadeq Studio" class="brand-logo">
+      </a>
+      <div class="brand-text">
+        <h1>مفتش المشاهد التفاعلي</h1>
+        <span class="brand-sub" dir="ltr">SADEQ STUDIO · SCENE INSPECTOR</span>
+      </div>
+    </div>
+
+    <div class="si-scene-picker">
+      <label class="sr-only" for="sceneSelect">اختيار المشهد</label>
+      <select id="sceneSelect" class="si-select" aria-label="اختيار المشهد">
+        <option value="">معاينة استوديو تفاعلية 3D (بدون مشهد)</option>
+      </select>
+      <button id="reloadScenesBtn" type="button" class="btn icon-btn ghost" title="تحديث قائمة المشاهد">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+          <path d="M21 3v6h-6"></path>
+        </svg>
+      </button>
+    </div>
+
+    <nav class="si-nav" aria-label="تنقل سريع">
+      <a class="btn ghost small" href="/hub">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+          <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+          <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+          <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+        </svg>
+        <span>مكتبة الفيديوهات</span>
+      </a>
+      <a class="btn ghost small" href="/styles">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 2.5 14.8 8.2 21 9.1 16.5 13.5 17.6 19.7 12 16.8 6.4 19.7 7.5 13.5 3 9.1 9.2 8.2Z"></path>
+        </svg>
+        <span>الستايلات</span>
+      </a>
+    </nav>
+
+    <div class="si-actions">
+      <button id="saveOverridesBtn" type="button" class="btn emerald">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"></path>
+          <polyline points="17 21 17 13 7 13 7 21"></polyline>
+          <polyline points="7 3 7 8 15 8"></polyline>
+        </svg>
+        <span>حفظ التعديلات فوراً</span>
+      </button>
+      <button id="draftRenderBtn" type="button" class="btn coral">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+        </svg>
+        <span id="draftRenderLabel">رندر مسودة سريع (&lt;4 ثواني)</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="si-shell">
+    <!-- Right Panel (RTL Start): Node Inspector Sidebar -->
+    <aside class="si-panel si-nodes-panel" aria-label="مفتش العناصر">
+      <div class="panel-head">
+        <div class="panel-title">
+          <h2>مفتش العناصر</h2>
+          <span id="nodeCountBadge" class="pill">0</span>
+        </div>
+        <button id="addNodeBtn" type="button" class="btn small coral-soft">+ إضافة عنصر</button>
+      </div>
+
+      <div id="nodeList" class="node-list" role="listbox" aria-label="قائمة العناصر"></div>
+
+      <div class="panel-divider"></div>
+
+      <section id="nodeEditor" class="editor-section" aria-label="تعديل العنصر المحدد">
+        <div class="sub-head">
+          <span id="activeNodeTitle" class="sub-title">اختر عنصراً أو أضف جديداً</span>
+          <div class="sub-actions">
+            <button id="toggleNodeVisBtn" type="button" class="btn xs ghost" title="إظهار/إخفاء العنصر">إظهار</button>
+            <button id="resetNodeBtn" type="button" class="btn xs ghost" title="تصفير تحويلات العنصر">تصفير</button>
+            <button id="deleteNodeBtn" type="button" class="btn xs danger-ghost" title="حذف العنصر">حذف</button>
+          </div>
+        </div>
+
+        <div id="nodeEditorFields" class="fields-stack">
+          <label class="field">
+            <span>اسم العنصر</span>
+            <input id="nodeLabelInput" type="text" placeholder="مثال: عنوان المشهد الأول">
+          </label>
+
+          <div class="field-row">
+            <label class="field">
+              <div class="field-meta"><span>الإزاحة X (dx)</span><em id="nodeDxVal" dir="ltr">0</em></div>
+              <div class="slider-pair">
+                <input id="nodeDxRange" type="range" min="-540" max="540" step="1" value="0">
+                <input id="nodeDxNum" type="number" step="1" value="0" dir="ltr">
+              </div>
+            </label>
+            <label class="field">
+              <div class="field-meta"><span>الإزاحة Y (dy)</span><em id="nodeDyVal" dir="ltr">0</em></div>
+              <div class="slider-pair">
+                <input id="nodeDyRange" type="range" min="-960" max="960" step="1" value="0">
+                <input id="nodeDyNum" type="number" step="1" value="0" dir="ltr">
+              </div>
+            </label>
+          </div>
+
+          <div class="field-row">
+            <label class="field">
+              <div class="field-meta"><span>الحجم (scale)</span><em id="nodeScaleVal" dir="ltr">1.00×</em></div>
+              <div class="slider-pair">
+                <input id="nodeScaleRange" type="range" min="0.1" max="3.5" step="0.01" value="1">
+                <input id="nodeScaleNum" type="number" min="0.05" max="10" step="0.05" value="1" dir="ltr">
+              </div>
+            </label>
+            <label class="field">
+              <div class="field-meta"><span>الدوران (rotDeg)</span><em id="nodeRotVal" dir="ltr">0°</em></div>
+              <div class="slider-pair">
+                <input id="nodeRotRange" type="range" min="-180" max="180" step="0.5" value="0">
+                <input id="nodeRotNum" type="number" min="-360" max="360" step="1" value="0" dir="ltr">
+              </div>
+            </label>
+          </div>
+
+          <label class="field">
+            <div class="field-meta">
+              <span>النص العربي</span>
+              <button id="clearNodeTextBtn" type="button" class="link-btn">الأصلي</button>
+            </div>
+            <textarea id="nodeTextInput" rows="2" placeholder="اكتب النص العربي للعرض المباشر على المسرح…"></textarea>
+          </label>
+
+          <div class="field">
+            <div class="field-meta">
+              <span>اللون</span>
+              <button id="clearNodeColorBtn" type="button" class="link-btn">تلقائي</button>
+            </div>
+            <div class="color-row">
+              <input id="nodeColorPicker" type="color" value="#F8FAFC" aria-label="منتقي اللون">
+              <input id="nodeColorHex" type="text" value="" placeholder="#F8FAFC" dir="ltr">
+              <div class="swatches" aria-label="ألوان الاستوديو">
+                <button type="button" class="swatch" data-color="#F8FAFC" style="background:#F8FAFC" title="أبيض ثلجي"></button>
+                <button type="button" class="swatch" data-color="#FF7A45" style="background:#FF7A45" title="مرجاني"></button>
+                <button type="button" class="swatch" data-color="#22F28A" style="background:#22F28A" title="زمردي"></button>
+                <button type="button" class="swatch" data-color="#F5B963" style="background:#F5B963" title="ذهبي دافئ"></button>
+                <button type="button" class="swatch" data-color="#7DD3FC" style="background:#7DD3FC" title="سماوي"></button>
+              </div>
+            </div>
+          </div>
+
+          <label class="toggle-row">
+            <input id="nodeVisibleCheck" type="checkbox" checked>
+            <span>إظهار العنصر على المسرح (visible)</span>
+          </label>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Center Stage: 9:16 Interactive Canvas + Frame-Accurate Timeline -->
+    <section class="si-stage-col" aria-label="مسرح المعاينة المباشرة">
+      <div class="stage-toolbar">
+        <div class="mode-switch" role="group" aria-label="وضع السحب بالماوس">
+          <button id="dragModeNodeBtn" type="button" class="mode-btn active" data-mode="node">
+            نقل بالماوس: عنصر
+          </button>
+          <button id="dragModeCamBtn" type="button" class="mode-btn" data-mode="camera">
+            نقل بالماوس: كاميرا
+          </button>
+        </div>
+
+        <div class="stage-hints">
+          <span>اسحب لتحريك X/Y</span>
+          <span>•</span>
+          <span>عجلة الماوس للتكبير</span>
+          <span>•</span>
+          <span>Shift للدوران</span>
+        </div>
+
+        <div class="stage-status-pills">
+          <span id="stageMetaPill" class="meta-pill" dir="ltr">1080×1920 · 60fps</span>
+          <span id="dirtyPill" class="dirty-pill saved">محفوظ</span>
+        </div>
+      </div>
+
+      <div id="stageViewport" class="stage-viewport">
+        <div id="stageFrame" class="stage-frame" aria-label="منصة العرض بنسبة 9:16">
+          <div id="stageScaler" class="stage-scaler">
+            <canvas id="fallbackCanvas" width="1080" height="1920" class="stage-fallback"></canvas>
+            <iframe id="sceneIframe" class="stage-iframe" title="معاينة المشهد التفاعلي" sandbox="allow-scripts allow-same-origin" hidden></iframe>
+          </div>
+          <div id="stagePointerLayer" class="stage-pointer-layer" title="اسحب بالماوس لتحريك العنصر أو الكاميرا مباشرة">
+            <div id="dragBadge" class="drag-badge" dir="ltr" hidden>dx: 0 · dy: 0</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="timeline-deck" aria-label="التحكم بالتايملاين">
+        <div class="transport-controls">
+          <button id="jumpStartBtn" type="button" class="btn xs ghost" title="العودة للبداية (0.00s)">⏮</button>
+          <button id="prevFrameBtn" type="button" class="btn xs ghost" title="فريم سابق (←)">-1f</button>
+          <button id="playPauseBtn" type="button" class="btn small play-btn" title="تشغيل / إيقاف مؤقت (Space)">
+            <span id="playIcon">▶</span>
+            <span id="playText">تشغيل</span>
+          </button>
+          <button id="nextFrameBtn" type="button" class="btn xs ghost" title="فريم تالي (→)">+1f</button>
+          <button id="speedBtn" type="button" class="btn xs ghost" dir="ltr" title="سرعة التشغيل">1.0x</button>
+        </div>
+
+        <div class="scrubber-wrap">
+          <input id="timeScrubber" class="time-scrubber" type="range" min="0" max="10" step="0.01" value="0" aria-label="شريط الزمن">
+          <div id="timecodeBadge" class="timecode-badge" dir="ltr">00:00.00 / 00:10.00 · F0</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Left Panel (RTL End): Camera Rig & Draft Render Output -->
+    <aside class="si-panel si-camera-panel" aria-label="تحكم الكاميرا والرندر السريع">
+      <div class="panel-head">
+        <div class="panel-title">
+          <h2>تحكم الكاميرا</h2>
+          <span class="pill emerald-pill" dir="ltr">LIVE 0ms</span>
+        </div>
+        <button id="resetCameraBtn" type="button" class="btn xs ghost">تصفير الكاميرا</button>
+      </div>
+
+      <div class="fields-stack">
+        <label class="field">
+          <div class="field-meta"><span>إزاحة الكاميرا X (panX)</span><em id="camPanXVal" dir="ltr">0 px</em></div>
+          <div class="slider-pair">
+            <input id="camPanXRange" type="range" min="-540" max="540" step="1" value="0">
+            <input id="camPanXNum" type="number" step="1" value="0" dir="ltr">
+          </div>
+        </label>
+
+        <label class="field">
+          <div class="field-meta"><span>إزاحة الكاميرا Y (panY)</span><em id="camPanYVal" dir="ltr">0 px</em></div>
+          <div class="slider-pair">
+            <input id="camPanYRange" type="range" min="-960" max="960" step="1" value="0">
+            <input id="camPanYNum" type="number" step="1" value="0" dir="ltr">
+          </div>
+        </label>
+
+        <label class="field">
+          <div class="field-meta"><span>تقريب الكاميرا (zoomOffset)</span><em id="camZoomVal" dir="ltr">+0.00</em></div>
+          <div class="slider-pair">
+            <input id="camZoomRange" type="range" min="-0.5" max="1.5" step="0.01" value="0">
+            <input id="camZoomNum" type="number" min="-0.9" max="4" step="0.02" value="0" dir="ltr">
+          </div>
+        </label>
+
+        <label class="field">
+          <div class="field-meta"><span>ميلان الكاميرا (rollDeg)</span><em id="camRollVal" dir="ltr">0.0°</em></div>
+          <div class="slider-pair">
+            <input id="camRollRange" type="range" min="-30" max="30" step="0.2" value="0">
+            <input id="camRollNum" type="number" min="-180" max="180" step="0.5" value="0" dir="ltr">
+          </div>
+        </label>
+      </div>
+
+      <div class="panel-divider"></div>
+
+      <section class="meta-card" aria-label="بيانات المشهد">
+        <div class="sub-head">
+          <span class="sub-title">بيانات المشهد والارتباط</span>
+        </div>
+        <dl class="meta-grid">
+          <div><dt>المشروع</dt><dd id="metaProjectName">معاينة تفاعلية 3D</dd></div>
+          <div><dt>Project ID</dt><dd id="metaProjectId" dir="ltr">—</dd></div>
+          <div><dt>Work ID</dt><dd id="metaWorkId" dir="ltr">—</dd></div>
+          <div><dt>المسار</dt><dd id="metaRelPath" dir="ltr" class="mono-clip">—</dd></div>
+          <div><dt>آخر حفظ</dt><dd id="metaUpdatedAt" dir="ltr">—</dd></div>
+        </dl>
+      </section>
+
+      <section id="draftPreviewCard" class="draft-card" hidden aria-label="نتيجة الرندر المسودة">
+        <div class="sub-head">
+          <span class="sub-title">نتيجة الرندر السريع</span>
+          <span id="draftTimingPill" class="pill emerald-pill" dir="ltr">—</span>
+        </div>
+        <video id="draftVideo" class="draft-media" controls playsinline hidden></video>
+        <img id="draftImage" class="draft-media" alt="معاينة المسودة" hidden>
+        <a id="draftDownloadLink" class="btn small ghost full-w" href="#" target="_blank" rel="noopener" hidden>فتح الملف بحجم كامل</a>
+      </section>
+    </aside>
+  </main>
+
+  <div id="siToast" class="si-toast" role="status" aria-live="polite" hidden></div>
+  <script src="/scene_inspector.js"></script>
+</body>
+</html>

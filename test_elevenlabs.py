@@ -433,7 +433,7 @@ class ServerAndMCPElevenLabsTests(unittest.TestCase):
             list_resp = mcp.handle_message({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
             tools = list_resp['result']['tools']
             tool_names = [t['name'] for t in tools]
-            self.assertEqual(len(tool_names), 28)
+            self.assertEqual(len(tool_names), 36)
             for name in ('elevenlabs_status', 'elevenlabs_list_voices', 'elevenlabs_generate_voiceover', 'elevenlabs_generate_sfx'):
                 self.assertIn(name, tool_names)
 
