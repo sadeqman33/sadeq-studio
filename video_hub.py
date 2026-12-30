@@ -146,6 +146,41 @@ def _iso_or_ts_to_epoch(val: Any) -> float:
     return 0.0
 
 
+_HUB_SNAPSHOT_CACHE: dict[str, tuple[tuple[Any, ...], float, dict[str, Any]]] = {}
+_HUB_CACHE_TTL_SEC = 8.0
+
+
+def invalidate_hub_cache() -> None:
+    _HUB_SNAPSHOT_CACHE.clear()
+
+
+def _hub_cache_signature(ddir: Path, projects: list[dict[str, Any]]) -> tuple[Any, ...]:
+    sig_items: list[tuple[Any, ...]] = []
+    for proj in projects:
+        if not isinstance(proj, dict) or not proj.get('id'):
+            continue
+        pid = str(proj['id'])
+        pfile = ddir / pid / 'project.json'
+        pmt = 0
+        try:
+            pmt = pfile.stat().st_mtime_ns if pfile.is_file() else 0
+        except OSError:
+            pmt = 0
+        rdir = ddir / pid / 'reviews'
+        rmax = 0
+        if rdir.is_dir():
+            try:
+                for rf in rdir.iterdir():
+                    if rf.suffix == '.json':
+                        st = rf.stat()
+                        if st.st_mtime_ns > rmax:
+                            rmax = st.st_mtime_ns
+            except OSError:
+                pass
+        sig_items.append((pid, pmt, rmax, len(proj.get('exports') or []), len(proj.get('video_works') or []), proj.get('active_work_id')))
+    return tuple(sorted(sig_items))
+
+
 def build_hub_snapshot(
     data_dir: str | Path,
     projects: list[dict[str, Any]],
@@ -156,8 +191,15 @@ def build_hub_snapshot(
     drive_root: str | Path | None = None,
 ) -> dict[str, Any]:
     """Aggregate all independent video works across all projects into a unified review & production hub."""
+    import copy as _copy
     ddir = Path(data_dir).expanduser().resolve()
     droot = da.resolve_drive_root(drive_root, data_dir=ddir)
+    cache_key = f"{ddir}|{droot}|{status_filter or ''}|{project_filter or ''}|{query or ''}"
+    sig = _hub_cache_signature(ddir, projects)
+    now_mono = time.monotonic()
+    hit = _HUB_SNAPSHOT_CACHE.get(cache_key)
+    if hit is not None and hit[0] == sig and (now_mono - hit[1]) < _HUB_CACHE_TTL_SEC:
+        return _copy.deepcopy(hit[2])
     drive_cfg = da.load_drive_config(ddir)
     drive_connected = da.is_drive_connected(droot)
     drive_account = da.resolve_drive_account()
@@ -401,7 +443,7 @@ def build_hub_snapshot(
         'studio_root': str(studio_root),
     }
 
-    return {
+    result = {
         'ok': True,
         'counts': counts,
         'storage_summary': storage_summary,
@@ -409,6 +451,8 @@ def build_hub_snapshot(
         'videos': filtered,
         'total_videos': len(filtered),
     }
+    _HUB_SNAPSHOT_CACHE[cache_key] = (sig, now_mono, _copy.deepcopy(result))
+    return result
 
 
 def infer_note_category(text: str) -> str:

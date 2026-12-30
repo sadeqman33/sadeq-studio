@@ -223,6 +223,19 @@ def main(argv=None):
     abc_cmd.add_argument('--style-pack',default='custom-infinite-spatial-3d-canvas')
     abc_cmd.add_argument('--cta',default='اكتب AI بالتعليقات')
     go_cmd=sub.add_parser('growth-outcomes',help='Show empirical Iraqi Style Pack performance leaderboard')
+    sub.add_parser('turbo-queue',help='Show live Turbo Parallel Pipeline queue & GPU/Light slots')
+    tb_cmd=sub.add_parser('turbo-batch',help='Submit 1..N parallel video briefs from JSON string or file')
+    tb_cmd.add_argument('--jobs-json',default='')
+    tb_cmd.add_argument('--jobs-file',type=Path,default=None)
+    tsr_cmd=sub.add_parser('turbo-steer',help='Steer a draft_ready Turbo job with partial stage cache re-run')
+    tsr_cmd.add_argument('--job-id',required=True)
+    tsr_cmd.add_argument('--patch-json',default='{}')
+    tsr_cmd.add_argument('--from-stage',default=None)
+    tsr_cmd.add_argument('--force-clean',action='store_true')
+    tp_cmd=sub.add_parser('turbo-promote',help='Promote a draft_ready Turbo job to 60fps 180deg master')
+    tp_cmd.add_argument('--job-id',required=True)
+    tc_j_cmd=sub.add_parser('turbo-cancel',help='Cancel an active Turbo job cleanly')
+    tc_j_cmd.add_argument('--job-id',required=True)
     cp_cmd=sub.add_parser('cutout-pro',help='Run v3.0 SOTA VFX Video Matting (SAM 2.1 Video + MatAnyone + ViTMatte + Pyramid Color Unmix)')
     cp_cmd.add_argument('--input',required=True)
     cp_cmd.add_argument('--out-dir',required=True)
@@ -592,6 +605,18 @@ def main(argv=None):
         result=client.call('/api/growth/abc-hooks',{'topic_ar':args.topic,'style_pack':args.style_pack,'offer_or_cta':args.cta})
     elif args.action=='growth-outcomes':
         result=client.call('/api/growth/outcomes')
+    elif args.action=='turbo-queue':
+        result=client.call('/api/turbo/queue')
+    elif args.action=='turbo-batch':
+        raw=args.jobs_file.read_text(encoding='utf-8') if args.jobs_file else args.jobs_json
+        jobs=json.loads(raw) if raw else []
+        result=client.call('/api/turbo/batch',{'jobs':jobs if isinstance(jobs,list) else [jobs]})
+    elif args.action=='turbo-steer':
+        result=client.call('/api/turbo/steer',{'job_id':args.job_id,'patch':json.loads(args.patch_json or '{}'),'rerun_from_stage':args.from_stage,'force_clean':bool(args.force_clean)})
+    elif args.action=='turbo-promote':
+        result=client.call('/api/turbo/promote',{'job_id':args.job_id})
+    elif args.action=='turbo-cancel':
+        result=client.call('/api/turbo/cancel',{'job_id':args.job_id})
     elif args.action=='cutout-pro':
         import pro_matting_engine as pme
         crop=tuple(int(v) for v in args.crop.split(':')) if args.crop else None

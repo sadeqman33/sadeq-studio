@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>غرفة الإنتاج المتوازي · Turbo Queue • Sadeq Studio</title>
+  <link rel="icon" type="image/png" href="/logo.png">
+  <link rel="stylesheet" href="/turbo_queue.css">
+</head>
+<body>
+  <header class="tq-header">
+    <div class="tq-brand">
+      <a class="brand-link" href="/" title="العودة إلى محرر Sadeq Studio">
+        <img src="/logo.png" alt="Sadeq Studio" class="brand-logo">
+      </a>
+      <div class="brand-text">
+        <h1>غرفة الإنتاج المتوازي · Turbo Queue</h1>
+        <span class="brand-sub" dir="ltr">SADEQ STUDIO v0.30 · PARALLEL TURBO PIPELINE</span>
+      </div>
+    </div>
+
+    <nav class="tq-nav" aria-label="التنقل الرئيسي">
+      <a class="tq-btn ghost" href="/hub" title="مكتبة الفيديوهات والمشاريع">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="4" width="20" height="16" rx="2.5"></rect>
+          <path d="m10 9 5 3-5 3Z"></path>
+        </svg>
+        <span>مكتبة الفيديوهات</span>
+      </a>
+      <a class="tq-btn ghost" href="/styles" title="معرض الستايلات والقوالب المعتمدة">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="13.5" cy="6.5" r="0.5" fill="currentColor"></circle>
+          <circle cx="17.5" cy="10.5" r="0.5" fill="currentColor"></circle>
+          <circle cx="8.5" cy="7.5" r="0.5" fill="currentColor"></circle>
+          <circle cx="6.5" cy="12.5" r="0.5" fill="currentColor"></circle>
+          <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c2.76 0 5-2.24 5-5 0-4.42-4.03-8-9-8Z"></path>
+        </svg>
+        <span>الستايلات</span>
+      </a>
+      <a class="tq-btn ghost" href="/scene-inspector" title="محرر المشاهد 3D بالماوس">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 2 2 7l10 5 10-5-10-5Z"></path>
+          <path d="m2 17 10 5 10-5"></path>
+          <path d="m2 12 10 5 10-5"></path>
+        </svg>
+        <span>محرر 3D</span>
+      </a>
+      <a class="tq-btn primary-nav" href="/" title="العودة إلى المحرر الرئيسي">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+          <path d="M9 4v16"></path>
+        </svg>
+        <span>المحرر</span>
+      </a>
+    </nav>
+  </header>
+
+  <main class="tq-main">
+    <!-- Live Hardware Telemetry & Status Filter Bar -->
+    <section class="tq-telemetry-bar" aria-label="حالة العتاد ومراقبة الطابور">
+      <div class="tq-hardware-row">
+        <div id="gpuMeterPill" class="hw-pill gpu-pill" data-state="cool" title="حماية معالج الرسوميات Apple Metal — مسار رندر ثقيل واحد لمنع الاختناق">
+          <div class="hw-pill-top">
+            <span class="hw-dot" aria-hidden="true"></span>
+            <span id="gpuMeterValue" class="hw-code" dir="ltr">GPU Metal: 0/1</span>
+            <span id="gpuMeterStatus" class="hw-status-tag">بارد وجاهز</span>
+          </div>
+          <div class="hw-meter-track" aria-hidden="true">
+            <div id="gpuMeterBarFill" class="hw-meter-fill" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div id="lightMeterPill" class="hw-pill light-pill" data-active="false" title="مسارات المعالجة الخفيفة المتوازية للنص والصوت والفولي وتركيب المشاهد">
+          <div class="hw-pill-top">
+            <svg class="ico hw-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"></path>
+            </svg>
+            <span id="lightMeterValue" class="hw-label">مسارات الصوت والنص: 0/3</span>
+          </div>
+          <div id="lightSlots" class="hw-slots" aria-hidden="true"></div>
+        </div>
+
+        <div class="tq-poll-controls">
+          <div id="tqPollBadge" class="poll-pill" data-mode="idle" title="وضع التحديث التلقائي الذكي">
+            <span class="poll-dot" aria-hidden="true"></span>
+            <span id="tqPollText">وضع هادئ</span>
+          </div>
+          <button id="tqRefreshBtn" type="button" class="tq-btn ghost small" title="تحديث فوري لحالة الطابور">
+            <svg class="ico refresh-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+              <path d="M21 3v6h-6"></path>
+            </svg>
+            <span>تحديث</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="tqStatusFilters" class="tq-filter-row" role="tablist" aria-label="تصفية المهام حسب الحالة">
+        <button type="button" class="filter-pill active" data-filter="all" role="tab" aria-selected="true">
+          <span>الكل</span>
+          <span id="cntAll" class="pill-count">0</span>
+        </button>
+        <button type="button" class="filter-pill" data-filter="active" role="tab" aria-selected="false">
+          <i class="sdot st-active" aria-hidden="true"></i>
+          <span>قيد التشغيل</span>
+          <span id="cntActive" class="pill-count">0</span>
+        </button>
+        <button type="button" class="filter-pill" data-filter="draft_ready" role="tab" aria-selected="false">
+          <i class="sdot st-draft" aria-hidden="true"></i>
+          <span>مسودة 4s جاهزة للتوجيه</span>
+          <span id="cntDraftReady" class="pill-count">0</span>
+        </button>
+        <button type="button" class="filter-pill" data-filter="completed" role="tab" aria-selected="false">
+          <i class="sdot st-done" aria-hidden="true"></i>
+          <span>مكتمل 60fps</span>
+          <span id="cntCompleted" class="pill-count">0</span>
+        </button>
+        <button type="button" class="filter-pill" data-filter="issues" role="tab" aria-selected="false">
+          <i class="sdot st-issue" aria-hidden="true"></i>
+          <span>ملغي/أخطاء</span>
+          <span id="cntIssues" class="pill-count">0</span>
+        </button>
+      </div>
+    </section>
+
+    <div id="tqErrorBanner" class="tq-error-banner" role="alert" hidden></div>
+
+    <!-- Parallel Batch Launcher Panel -->
+    <section id="batchLauncherSection" class="tq-launcher" aria-label="إطلاق دفعة فيديوهات متوازية">
+      <div class="launcher-head">
+        <button id="batchToggleBtn" type="button" class="launcher-toggle" aria-expanded="true" aria-controls="batchBody">
+          <span class="launcher-title-icon" aria-hidden="true">+</span>
+          <span class="launcher-title">إطلاق دفعة فيديوهات متوازية</span>
+          <span id="batchRowCountBadge" class="batch-count-chip" dir="ltr">1 / 6</span>
+          <svg class="ico chevron-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m6 9 6 6 6-6"></path>
+          </svg>
+        </button>
+        <p class="launcher-hint">
+          الصوت والسكريبت والتركيب تشتغل بالتوازي، بينما الـ GPU يرندر بهدوء بدون اختناق مع كاش فوري 0ms للتعديلات.
+        </p>
+      </div>
+
+      <div id="batchBody" class="launcher-body">
+        <div id="batchRowsContainer" class="batch-rows"></div>
+
+        <div class="launcher-footer">
+          <div class="launcher-footer-right">
+            <button id="addBatchRowBtn" type="button" class="tq-btn ghost add-row-btn">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 5v14M5 12h14"></path>
+              </svg>
+              <span>+ إضافة فيديو آخر للدفعة</span>
+            </button>
+
+            <label class="draft-check-label" for="stopAtDraftCheck">
+              <input id="stopAtDraftCheck" type="checkbox" checked>
+              <span class="draft-check-box" aria-hidden="true"></span>
+              <span>توقف عند مسودة سريعة (&lt;4 ثواني) للتوجيه قبل الماستر 60fps</span>
+            </label>
+          </div>
+
+          <button id="launchBatchBtn" type="button" class="tq-btn coral launch-btn">
+            <span id="launchBatchBtnText">🚀 أطلق الدفعة بالتوازي الآن</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live Job Cards Grid -->
+    <section class="tq-jobs-section" aria-label="قائمة مهام الإنتاج المتوازي">
+      <div id="turboJobList" class="turbo-job-grid"></div>
+
+      <!-- Empty Queue Onboarding Card -->
+      <div id="tqEmptyQueue" class="tq-empty-card" hidden>
+        <div class="empty-visual" aria-hidden="true">
+          <div class="empty-orbit">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"></path>
+            </svg>
+          </div>
+        </div>
+        <h2>غرفة الإنتاج المتوازي جاهزة للانطلاق</h2>
+        <p class="empty-desc">
+          بدل ما تنتظر كل فيديو يخلص 60fps من الصفر، أطلق حتى 6 فيديوهات سوية:
+          النص والصوت العراقي والـ SFX تنطبخ بالتوازي، توصل لمسودة معاينة بأقل من 4 ثواني، تعدّل وتوجّه بكاش 0ms، وبعدها تطبخ الماستر بالخلفية وأنت تكمل شغلك.
+        </p>
+        <div class="empty-pillars">
+          <div class="pillar-chip"><span>⚡</span> مسودة سريعة &lt;4 ثواني</div>
+          <div class="pillar-chip"><span>🎛</span> توجيه فوري بكاش 0ms</div>
+          <div class="pillar-chip"><span>🛡</span> حماية Apple Metal من الاختناق</div>
+        </div>
+        <button id="demoBatchBtn" type="button" class="tq-btn emerald demo-btn">
+          <span>🚀 جرّب دفعة سريعة من فيديوهين بالتوازي</span>
+        </button>
+      </div>
+
+      <!-- Filtered Empty State -->
+      <div id="tqEmptyFilter" class="tq-empty-filter" hidden>
+        <b>ماكو مهام مطابقة لهذا الفلتر حالياً</b>
+        <p>تگدر ترجع لعرض كل المهام أو تطلق دفعة جديدة من الأعلى.</p>
+        <button id="resetFilterBtn" type="button" class="tq-btn ghost">عرض كل المهام</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Preflight 16-Frame Lightbox Modal -->
+  <div id="preflightModal" class="tq-modal" role="dialog" aria-modal="true" aria-labelledby="preflightModalTitle" hidden>
+    <div class="tq-modal-backdrop" data-close-modal="true"></div>
+    <div class="tq-modal-card">
+      <div class="tq-modal-head">
+        <strong id="preflightModalTitle">لوحة فحص 16 فريم (Preflight)</strong>
+        <div class="tq-modal-actions">
+          <a id="preflightModalOpenLink" class="tq-btn ghost small" href="#" target="_blank" rel="noopener">فتح بتبويب جديد</a>
+          <button id="preflightModalClose" type="button" class="tq-btn ghost small" aria-label="إغلاق">✕</button>
+        </div>
+      </div>
+      <div class="tq-modal-body">
+        <img id="preflightModalImg" alt="لوحة فحص Preflight 16" src="">
+      </div>
+    </div>
+  </div>
+
+  <div id="tqToast" class="tq-toast" role="status" aria-live="polite" hidden></div>
+  <script src="/turbo_queue.js"></script>
+</body>
+</html>

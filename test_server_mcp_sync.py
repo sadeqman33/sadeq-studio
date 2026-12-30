@@ -320,7 +320,7 @@ class ActiveJobGuardAndStaleWarningTests(unittest.TestCase):
                 self.assertEqual(init_resp['result']['serverInfo']['name'], 'sadeq-studio')
                 list_resp = mcp.handle_message({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'})
                 tools = list_resp['result']['tools']
-                self.assertEqual(len(tools), 36)
+                self.assertEqual(len(tools), 37)
 
                 # Calling list_projects while server is stopped MUST auto-start it cleanly!
                 result = mcp.call_tool('list_projects', {})

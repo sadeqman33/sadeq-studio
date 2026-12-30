@@ -55,6 +55,8 @@ WATCHED_BACKEND_FILES: tuple[str, ...] = (
     'vfx_tracker_speedramp.py',
     'iraqi_asr_prosody.py',
     'retention_growth_loop.py',
+    'turbo_templates.py',
+    'turbo_scheduler.py',
     'ae_motion_kit.js',
     'studio_textures.js',
     'studio_tricks_kit.js',

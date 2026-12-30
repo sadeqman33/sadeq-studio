@@ -63,7 +63,7 @@ ROOT = Path(__file__).resolve().parent
 DEFAULT_RUNTIME_JSON = Path.home() / '.config' / 'sadeq-studio' / 'runtime.json'
 SERVER_NAME = 'sadeq-studio'
 MCP_CONFIG_KEY = 'sadeq-studio-video'
-SERVER_VERSION = '1.7.0'
+SERVER_VERSION = '1.8.0'
 SUPPORTED_PROTOCOL_VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')
 DEFAULT_PROTOCOL_VERSION = '2024-11-05'
 DEFAULT_STUDIO_URL = 'http://127.0.0.1:8794'
@@ -1628,6 +1628,24 @@ TOOLS: list[dict[str, Any]] = [
             'additionalProperties': False,
         },
     },
+    {
+        'name': 'turbo_batch_pipeline',
+        'description': 'Control the balanced Turbo Parallel Pipeline (1 Heavy GPU Slot + 3 Light CPU/Audio Slots, chained SHA-256 stage cache, <4s Draft Steering Gate, Turbo JSON & Hero Custom modes): queue, submit, batch, steer, promote, or cancel.',
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'action': {'type': 'string', 'enum': ['queue', 'submit', 'batch', 'steer', 'promote', 'cancel'], 'default': 'queue'},
+                'job_id': {'type': 'string'},
+                'spec': {'type': 'object'},
+                'jobs': {'type': 'array', 'items': {'type': 'object'}},
+                'patch': {'type': 'object'},
+                'rerun_from_stage': {'type': 'string'},
+                'force_clean': {'type': 'boolean', 'default': False},
+                'auto_master': {'type': 'boolean', 'default': False},
+            },
+            'additionalProperties': False,
+        },
+    },
 ]
 
 
@@ -2877,6 +2895,28 @@ class SadeqStudioMCPServer:
         if mode == 'diagnose':
             payload['diagnose_only'] = True
         return self.client.post_json('/api/growth/outcomes', payload)
+
+    def _tool_turbo_batch_pipeline(self, args: dict[str, Any]) -> dict[str, Any]:
+        action = str(args.get('action') or 'queue').strip().lower()
+        if action == 'queue':
+            return self.client.get_json('/api/turbo/queue')
+        if action == 'submit':
+            return self.client.post_json('/api/turbo/submit', args.get('spec') if isinstance(args.get('spec'), dict) else args)
+        if action == 'batch':
+            return self.client.post_json('/api/turbo/batch', {'jobs': args.get('jobs') or []})
+        if action == 'steer':
+            return self.client.post_json('/api/turbo/steer', {
+                'job_id': str(args.get('job_id') or '').strip(),
+                'patch': args.get('patch') or {},
+                'rerun_from_stage': args.get('rerun_from_stage'),
+                'force_clean': bool(args.get('force_clean', False)),
+                'auto_master': bool(args.get('auto_master', False)),
+            })
+        if action == 'promote':
+            return self.client.post_json('/api/turbo/promote', {'job_id': str(args.get('job_id') or '').strip()})
+        if action == 'cancel':
+            return self.client.post_json('/api/turbo/cancel', {'job_id': str(args.get('job_id') or '').strip()})
+        raise ValueError(f'Unknown turbo_batch_pipeline action: {action}')
 
     def call_tool(self, name: str, arguments: dict[str, Any] | None) -> dict[str, Any]:
         if name not in self._tool_map:

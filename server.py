@@ -60,7 +60,7 @@ def resolve_data_dir(env=None,config_path=None,root=None):
 DATA=resolve_data_dir(); DATA.mkdir(parents=True,exist_ok=True)
 LOCK=threading.RLock(); JOBS={}; STATUS_CACHE={}
 _BOOT_CODE_INFO=ll.compute_code_signature(ROOT)
-_BOOT_STUDIO_VERSION=str(_BOOT_CODE_INFO.get('studio_version') or '0.29.0')
+_BOOT_STUDIO_VERSION=str(_BOOT_CODE_INFO.get('studio_version') or '0.30.0')
 _BOOT_CODE_SIGNATURE=str(_BOOT_CODE_INFO.get('code_signature') or '')
 _BOOT_SERVER_MTIME=float(_BOOT_CODE_INFO.get('server_mtime') or 0.0)
 _SERVER_PID=os.getpid()
@@ -84,6 +84,11 @@ def active_jobs_snapshot():
                     'progress':job.get('progress'),
                     'export_version':job.get('export_version'),
                 })
+    try:
+        import turbo_scheduler as _ts
+        out.extend(_ts.get_turbo_scheduler(DATA,ROOT).active_jobs_for_health())
+    except Exception:
+        pass
     return out
 
 def health_snapshot():
@@ -3208,6 +3213,12 @@ class H(BaseHTTPRequestHandler):
             if path=='/api/growth/outcomes':
                 import retention_growth_loop as _rgl
                 return self.send_json(_rgl.get_style_performance_leaderboard(DATA))
+            if path=='/api/turbo/queue':
+                import turbo_scheduler as _ts
+                import turbo_templates as _tt
+                snap=_ts.get_turbo_scheduler(DATA,ROOT).get_queue_snapshot()
+                snap['templates']=list(_tt.SUPPORTED_TURBO_TEMPLATES)
+                return self.send_json(snap)
             if len(parts)==2 and parts[0]=='3d-library' and re.fullmatch(r'[A-Za-z0-9_.-]+\.glb',parts[1]):
                 import glb_foundry as _glbf
                 lib_dir=(DATA/'3d-library').resolve()
@@ -3320,9 +3331,11 @@ class H(BaseHTTPRequestHandler):
                 return self.file(ROOT/'styles_gallery.html')
             if path in ('/scene-inspector','/scene-inspector/'):
                 return self.file(ROOT/'scene_inspector.html')
+            if path in ('/turbo','/turbo/'):
+                return self.file(ROOT/'turbo_queue.html')
             if path in ('/review','/review/') or (len(parts)==3 and parts[0]=='review' and re.fullmatch(r'[A-Za-z0-9_-]{1,64}',parts[1]) and re.fullmatch(r'[A-Za-z0-9_-]{1,64}',parts[2])):
                 return self.file(ROOT/'review.html')
-            if path in ['/','/index.html','/app.js','/style.css','/logo.png','/motion.js','/motion.css','/layers.js','/layers_ui.js','/layer_geometry.js','/editor_history.js','/timeline_tools.js','/captions_ui.js','/timeline_geometry.js','/timeline_ui.js','/bank_motion.js','/motion_bank_ui.js','/motion_bank.css','/studio_ui.js','/studio_ui.css','/review.html','/review.js','/review.css','/hub.html','/hub.js','/hub.css','/styles_gallery.html','/styles_gallery.js','/styles_gallery.css','/scene_inspector.html','/scene_inspector.js','/scene_inspector.css']: return self.file(ROOT/('index.html' if path=='/' else path[1:]))
+            if path in ['/','/index.html','/app.js','/style.css','/logo.png','/motion.js','/motion.css','/layers.js','/layers_ui.js','/layer_geometry.js','/editor_history.js','/timeline_tools.js','/captions_ui.js','/timeline_geometry.js','/timeline_ui.js','/bank_motion.js','/motion_bank_ui.js','/motion_bank.css','/studio_ui.js','/studio_ui.css','/review.html','/review.js','/review.css','/hub.html','/hub.js','/hub.css','/styles_gallery.html','/styles_gallery.js','/styles_gallery.css','/scene_inspector.html','/scene_inspector.js','/scene_inspector.css','/turbo_queue.html','/turbo_queue.js','/turbo_queue.css']: return self.file(ROOT/('index.html' if path=='/' else path[1:]))
             return self.send_json({'error':'غير موجود'},404)
         except ApiError as e: self.send_json(e.payload,e.status)
         except Exception as e: self.send_json({'error':str(e)},400)
@@ -3479,6 +3492,24 @@ class H(BaseHTTPRequestHandler):
                 if d.get('diagnose_only') and d.get('dropoff_sec') is not None:
                     return self.send_json(_rgl.diagnose_retention_dropoff(float(d['dropoff_sec']),d.get('timeline') or [],d.get('layers') or [],hold_3s_pct=d.get('hold_3s_pct')))
                 return self.send_json(_rgl.record_campaign_outcome(DATA,d,sync_learnings=bool(d.get('sync_learnings',True))))
+            if path=='/api/turbo/submit':
+                import turbo_scheduler as _ts
+                return self.send_json(_ts.get_turbo_scheduler(DATA,ROOT).submit_job(d))
+            if path=='/api/turbo/batch':
+                import turbo_scheduler as _ts
+                specs=d.get('jobs') if isinstance(d.get('jobs'),list) else (d.get('specs') if isinstance(d.get('specs'),list) else [])
+                return self.send_json(_ts.get_turbo_scheduler(DATA,ROOT).submit_batch(specs))
+            if path=='/api/turbo/steer':
+                import turbo_scheduler as _ts
+                jid=str(d.get('job_id') or '').strip()
+                patch=d.get('patch') if isinstance(d.get('patch'),dict) else {k:v for k,v in d.items() if k not in ('job_id','rerun_from_stage','force_clean','auto_master','rerun_scope')}
+                return self.send_json(_ts.get_turbo_scheduler(DATA,ROOT).steer_job(jid,patch,rerun_from_stage=d.get('rerun_from_stage'),force_clean=bool(d.get('force_clean',False)),auto_master=bool(d.get('auto_master',False))))
+            if path=='/api/turbo/promote':
+                import turbo_scheduler as _ts
+                return self.send_json(_ts.get_turbo_scheduler(DATA,ROOT).promote_to_master(str(d.get('job_id') or '').strip()))
+            if path=='/api/turbo/cancel':
+                import turbo_scheduler as _ts
+                return self.send_json(_ts.get_turbo_scheduler(DATA,ROOT).cancel_job(str(d.get('job_id') or '').strip()))
             if path=='/api/export-qa':
                 return self.send_json(export_qa_request(d))
             if path=='/api/music-intelligence':

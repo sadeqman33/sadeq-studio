@@ -965,9 +965,10 @@ class MCPStdioRoundTripTests(unittest.TestCase):
             'curate_style_pack', 'export_premiere_bundle', 'list_3d_glb_library',
             'track_planar_surface', 'render_bezier_speedramp',
             'correct_iraqi_transcript', 'generate_abc_hooks', 'record_campaign_outcome',
+            'turbo_batch_pipeline',
         ]
         self.assertEqual(tool_names, expected_tools)
-        self.assertEqual(len(tool_names), 36)
+        self.assertEqual(len(tool_names), 37)
         self.assertTrue(
             {'work_id', 'memory_revision', 'base_fingerprint', 'asset_fingerprints'}.issubset(
                 set(tools_by_name['patch_beat']['inputSchema']['required'])
